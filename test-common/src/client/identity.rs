@@ -46,7 +46,7 @@ impl Default for IdentityClient {
 
 // NOTE: Since these functions are substituted for the real functions at
 // compile time for testing, "async" is necessary.
-#[allow(clippy::unused_async)]
+#[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
 impl IdentityClient {
     #[allow(clippy::needless_pass_by_value)]
     pub fn new(

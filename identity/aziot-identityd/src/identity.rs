@@ -875,14 +875,14 @@ impl IdentityManager {
                         if let Some(m) = m.module_id {
                             if !current_module_set.contains(&m) && prev_module_set.contains(&m) {
                                 self.delete_module_identity(&m.0).await?;
-                                log::info!("Hub identity {:?} removed", &m.0);
+                                log::info!("Hub identity {:?} removed", m.0);
                             } else if current_module_set.contains(&m) {
                                 if prev_module_set.contains(&m) {
                                     current_module_set.remove(&m);
-                                    log::info!("Hub identity {:?} already exists", &m.0);
+                                    log::info!("Hub identity {:?} already exists", m.0);
                                 } else {
                                     self.delete_module_identity(&m.0).await?;
-                                    log::info!("Hub identity {:?} will be recreated", &m.0);
+                                    log::info!("Hub identity {:?} will be recreated", m.0);
                                 }
                             }
                         } else {
@@ -893,7 +893,7 @@ impl IdentityManager {
 
                 for m in current_module_set {
                     self.create_module_identity(&m.0).await?;
-                    log::info!("Hub identity {:?} added", &m.0);
+                    log::info!("Hub identity {:?} added", m.0);
                 }
 
                 // Write out device state and settings.

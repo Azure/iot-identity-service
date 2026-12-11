@@ -83,7 +83,7 @@ pub fn start_watcher<TApi>(
                     continue;
                 };
                 for event in events {
-                    log::debug!("Incoming file watcher event: {:?}", &event);
+                    log::debug!("Incoming file watcher event: {event:?}");
                     match event.event.kind {
                         notify::event::EventKind::Any
                         | notify::event::EventKind::Create(_)
