@@ -251,12 +251,7 @@ pub fn run(
 
                                 let issuance_options = into_cert_options(identity_cert, auth);
                                 let csr_subject = registration_id
-                                    .and_then(|id| {
-                                        issuance_options
-                                            .subject
-                                            .as_ref()
-                                            .map(|subject| (id, subject))
-                                    })
+                                    .zip(issuance_options.subject.as_ref())
                                     .map(|(id, subject)| match subject {
                                         aziot_certd_config::CertSubject::CommonName(_) => {
                                             aziot_identityd_config::CsrSubject::CommonName(id)

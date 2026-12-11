@@ -135,7 +135,7 @@ impl Incoming {
                         let server_tasks = tasks.clone();
                         tokio::spawn(async move {
                             let available = servers_available
-                                .fetch_update(
+                                .try_update(
                                     atomic::Ordering::AcqRel,
                                     atomic::Ordering::Acquire,
                                     |current| current.checked_sub(1),
