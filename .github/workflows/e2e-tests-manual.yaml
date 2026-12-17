@@ -55,6 +55,7 @@ jobs:
         - 'platform:el9'
         - 'ubuntu:22.04'
         - 'ubuntu:24.04'
+        - 'ubuntu:26.04'
         test_name:
         - 'manual-symmetric-key'
         - 'manual-x509'
@@ -65,10 +66,12 @@ jobs:
 
     steps:
     - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+      if: "${{ matrix.os != 'ubuntu:26.04' || inputs.branch == 'main' }}"
       with:
         ref: "${{ github.event.inputs.branch }}"
 
     - name: 'Run'
+      if: "${{ matrix.os != 'ubuntu:26.04' || inputs.branch == 'main' }}"
       run: |
         timeout 30m ./ci/e2e-tests/test-run.sh '${{ matrix.test_name }}' &&
         timeout 5m ./ci/e2e-tests/test-cleanup.sh '${{ matrix.test_name }}'

@@ -31,6 +31,10 @@ This repository contains four services - `aziot-certd`, `aziot-identityd`, `azio
 <td>Ubuntu 24.04</td>
 <td><code>ubuntu:24.04</code></td>
 </tr>
+<tr>
+<td>Ubuntu 26.04 (amd64 and arm64)</td>
+<td><code>ubuntu:26.04</code></td>
+</tr>
 </tbody>
 </table>
 

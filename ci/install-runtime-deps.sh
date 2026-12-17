@@ -42,8 +42,8 @@ case "$OS" in
         esac
         ;;
 
-    'debian:12'|'ubuntu:22.04'|'ubuntu:24.04')
-        # openssl 3.0 for Debian 12 and Ubuntu 22.04/24.04
+    'debian:12'|'ubuntu:22.04'|'ubuntu:24.04'|'ubuntu:26.04')
+        # Use the distro OpenSSL 3.x and TPM libraries.
 
         apt-get update -y
         DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y curl jq openssl ca-certificates libtss2-dev

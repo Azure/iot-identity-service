@@ -12,7 +12,11 @@ fi
 
 if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
     case "$OS:$ARCH" in
-        'debian:12:amd64'|'ubuntu:22.04:amd64'|'ubuntu:24.04:amd64')
+        'debian:12:amd64'|'ubuntu:22.04:amd64'|'ubuntu:24.04:amd64'|'ubuntu:26.04:amd64')
+            clang_lib=libclang1
+            if [ "$OS" = 'ubuntu:26.04' ]; then
+                clang_lib=libclang-dev
+            fi
             export DEBIAN_FRONTEND=noninteractive
             export TZ=UTC
 
@@ -20,7 +24,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
             apt-get upgrade -y
             apt-get install -y \
                 acl autoconf autoconf-archive automake build-essential clang cmake \
-                curl git jq libclang1 libltdl-dev libssl-dev libtss2-dev libtool \
+                curl git jq "$clang_lib" libltdl-dev libssl-dev libtss2-dev libtool \
                 llvm-dev pkg-config
             ;;
 
@@ -135,7 +139,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
             ;;
 
         # Ubuntu 24.04 uses DEB822 format for sources.list, so we have to handle it differently
-        'ubuntu:24.04:aarch64'|'ubuntu:24.04:arm32v7')
+        'ubuntu:24.04:aarch64'|'ubuntu:24.04:arm32v7'|'ubuntu:26.04:aarch64')
             export DEBIAN_FRONTEND=noninteractive
             export TZ=UTC
 
@@ -151,6 +155,11 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
                     exit 1
                     ;;
             esac
+
+            clang_lib=libclang1
+            if [ "$OS" = 'ubuntu:26.04' ]; then
+                clang_lib=libclang-dev
+            fi
 
             # Update existing repos to be specifically for amd64
             sed -i -e '/^Architectures:/d' /etc/apt/sources.list.d/ubuntu.sources
@@ -169,7 +178,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
             apt-get install -y --no-install-recommends \
                 acl autoconf autoconf-archive automake build-essential ca-certificates \
                 clang cmake crossbuild-essential-$arch_alias curl git jq \
-                libc-dev:$arch_alias libclang1 libcurl4-openssl-dev:$arch_alias \
+                libc-dev:$arch_alias "$clang_lib" libcurl4-openssl-dev:$arch_alias \
                 libltdl-dev:$arch_alias libssl-dev:$arch_alias libtool libtss2-dev:$arch_alias \
                 llvm-dev pkg-config:$arch_alias
             ;;

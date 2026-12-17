@@ -109,6 +109,10 @@ get_package() {
             artifact_name='ubuntu-24.04'
             ;;
 
+        'ubuntu:26.04')
+            artifact_name='ubuntu-26.04'
+            ;;
+
         *)
             echo "Unsupported OS $OS" >&2
             exit 1
@@ -193,6 +197,11 @@ get_package() {
 
         'ubuntu:24.04')
             unzip -j package.zip 'ubuntu2404/amd64/aziot-identity-service_*_amd64.deb' >&2
+            printf '%s/%s\n' "$PWD" aziot-identity-service_*_amd64.deb
+            ;;
+
+        'ubuntu:26.04')
+            unzip -j package.zip 'ubuntu2604/amd64/aziot-identity-service_*_amd64.deb' >&2
             printf '%s/%s\n' "$PWD" aziot-identity-service_*_amd64.deb
             ;;
 
@@ -582,6 +591,10 @@ case "$OS" in
         #     --publisher 'Canonical' --offer 'ubuntu-24_04-lts' --sku 'minimal' \
         #     --query "[?publisher == 'Canonical' && offer == 'ubuntu-24_04-lts' && sku == 'minimal'].{ sku: sku, version: version, urn: urn }" --output table
         vm_image='Canonical:ubuntu-24_04-lts:minimal:latest'
+        ;;
+
+    'ubuntu:26.04')
+        vm_image='Canonical:ubuntu-26_04-lts:minimal:latest'
         ;;
 
      *)
