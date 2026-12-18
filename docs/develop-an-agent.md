@@ -197,6 +197,10 @@ Send the request to the identity endpoint, `/run/aziot/identityd.sock`. Use the 
 
 If the connection is refused, retry after a few seconds.
 
+Treat `keyHandle` as an opaque bearer credential. Pass it unchanged to the key
+service, keep it out of logs, and retrieve a fresh handle from the identity
+service if a cached handle is rejected after an upgrade or downgrade.
+
 _Note_: To run the sample script below, you may need to first install `jq` (e.g. `sudo apt install jq`).
 
 ```bash
