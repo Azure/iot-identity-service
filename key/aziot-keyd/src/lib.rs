@@ -110,7 +110,7 @@ impl Api {
         self.keys
             .create_key_pair_if_not_exists(&id_cstr, preferred_algorithms.as_deref())?;
 
-        let handle = key_id_to_handle(&KeyId::KeyPair(id.into()), &mut self.keys)?;
+        let handle = key_id_to_handle(&IssuedKeyId::KeyPair(id), &mut self.keys)?;
         Ok(handle)
     }
 
@@ -147,7 +147,7 @@ impl Api {
             CString::new(id.to_owned()).map_err(|err| Error::invalid_parameter("id", err))?;
         self.keys.load_key_pair(&id_cstr)?;
 
-        let handle = key_id_to_handle(&KeyId::KeyPair(id.into()), &mut self.keys)?;
+        let handle = key_id_to_handle(&IssuedKeyId::KeyPair(id), &mut self.keys)?;
         Ok(handle)
     }
 
@@ -156,7 +156,13 @@ impl Api {
         handle: &aziot_key_common::KeyHandle,
         parameter_name: &str,
     ) -> Result<String, Error> {
-        let (_, id_cstr) = key_handle_to_id(handle, &mut self.keys)?;
+        let (id, id_cstr) = key_handle_to_id(handle, &mut self.keys)?;
+        if !matches!(id, KeyId::KeyPair(_)) {
+            return Err(Error::invalid_parameter(
+                "handle",
+                "handle is not for a key pair",
+            ));
+        }
 
         let parameter_value = self
             .keys
@@ -220,7 +226,7 @@ impl Api {
             }
         }
 
-        let handle = key_id_to_handle(&KeyId::Key(id.into()), &mut self.keys)?;
+        let handle = key_id_to_handle(&IssuedKeyId::Key(id), &mut self.keys)?;
         Ok(handle)
     }
 
@@ -237,7 +243,7 @@ impl Api {
             CString::new(id.to_owned()).map_err(|err| Error::invalid_parameter("id", err))?;
         self.keys.load_key(&id_cstr)?;
 
-        let handle = key_id_to_handle(&KeyId::Key(id.into()), &mut self.keys)?;
+        let handle = key_id_to_handle(&IssuedKeyId::Key(id), &mut self.keys)?;
         Ok(handle)
     }
 
@@ -263,21 +269,20 @@ impl Api {
         base_handle: &aziot_key_common::KeyHandle,
         derivation_data: &[u8],
     ) -> Result<aziot_key_common::KeyHandle, Error> {
-        match key_handle_to_id(base_handle, &mut self.keys)?.0 {
-            KeyId::KeyPair(_) | KeyId::Key(_) => (),
-            KeyId::Derived(..) => {
+        let base_id = match key_handle_to_id(base_handle, &mut self.keys)?.0 {
+            KeyId::KeyPair(id) | KeyId::Key(id) => id,
+            KeyId::Derived(_) => {
                 return Err(Error::invalid_parameter(
                     "handle",
                     "nested derived keys are not supported, import the outer derived key first",
                 ));
             }
-        }
+        };
 
+        // Store only the base key ID so the signed derived handle cannot disclose
+        // the parent's reusable bearer handle.
         let handle = key_id_to_handle(
-            &KeyId::Derived(
-                std::borrow::Cow::Borrowed(base_handle),
-                derivation_data.into(),
-            ),
+            &IssuedKeyId::Derived(&base_id, derivation_data),
             &mut self.keys,
         )?;
         Ok(handle)
@@ -289,7 +294,7 @@ impl Api {
     ) -> Result<Vec<u8>, Error> {
         let (id, id_cstr) = key_handle_to_id(handle, &mut self.keys)?;
 
-        let derived_key = if let KeyId::Derived(_, derivation_data) = id {
+        let derived_key = if let KeyId::Derived(derivation_data) = id {
             self.keys.derive_key(&id_cstr, &derivation_data)?
         } else {
             return Err(Error::invalid_parameter(
@@ -322,7 +327,7 @@ impl Api {
                 digest,
             )?,
 
-            (KeyId::Derived(_, derivation_data), aziot_key_common::SignMechanism::HmacSha256) => {
+            (KeyId::Derived(derivation_data), aziot_key_common::SignMechanism::HmacSha256) => {
                 let parameters = keys::sys::AZIOT_KEYS_SIGN_DERIVED_PARAMETERS {
                     derivation_data: derivation_data.as_ptr(),
                     derivation_data_len: derivation_data.len(),
@@ -393,7 +398,7 @@ impl Api {
             }
 
             (
-                KeyId::Derived(_, derivation_data),
+                KeyId::Derived(derivation_data),
                 aziot_key_common::EncryptMechanism::Aead { iv, aad },
             ) => {
                 let parameters = keys::sys::AZIOT_KEYS_ENCRYPT_AEAD_PARAMETERS {
@@ -455,7 +460,7 @@ impl Api {
             }
 
             (
-                KeyId::Derived(_, derivation_data),
+                KeyId::Derived(derivation_data),
                 aziot_key_common::EncryptMechanism::Aead { iv, aad },
             ) => {
                 let parameters = keys::sys::AZIOT_KEYS_ENCRYPT_AEAD_PARAMETERS {
@@ -530,28 +535,36 @@ impl UpdateConfig for Api {
     }
 }
 
-/// Decoded from a [`aziot_key_common::KeyHandle`]
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
-enum KeyId<'a> {
-    KeyPair(std::borrow::Cow<'a, str>),
-    Key(std::borrow::Cow<'a, str>),
-    Derived(
-        std::borrow::Cow<'a, aziot_key_common::KeyHandle>,
-        std::borrow::Cow<'a, [u8]>,
-    ),
+/// Validated handle kind resolved from a [`aziot_key_common::KeyHandle`].
+#[derive(Debug)]
+enum KeyId {
+    KeyPair(String),
+    Key(String),
+    Derived(Vec<u8>),
 }
 
-impl KeyId<'_> {
-    fn borrow(&self) -> KeyId<'_> {
-        match self {
-            KeyId::KeyPair(id) => KeyId::KeyPair(std::borrow::Cow::Borrowed(&**id)),
-            KeyId::Key(id) => KeyId::Key(std::borrow::Cow::Borrowed(&**id)),
-            KeyId::Derived(base_handle, derivation_data) => KeyId::Derived(
-                std::borrow::Cow::Borrowed(&**base_handle),
-                std::borrow::Cow::Borrowed(&**derivation_data),
-            ),
-        }
-    }
+/// Wire payload emitted when signing new key handles.
+///
+/// Production code only emits attenuated `DerivedV2` handles so a derived
+/// handle never embeds its parent bearer credential.
+#[derive(Debug, serde::Serialize)]
+enum IssuedKeyId<'a> {
+    KeyPair(&'a str),
+    Key(&'a str),
+    #[serde(rename = "DerivedV2")]
+    Derived(&'a str, &'a [u8]),
+}
+
+/// Wire payload accepted when verifying existing key handles.
+#[derive(Debug, serde::Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+enum StoredKeyId {
+    KeyPair(String),
+    Key(String),
+    #[serde(rename = "DerivedV2")]
+    Derived(String, Vec<u8>),
+    #[serde(rename = "Derived")]
+    LegacyDerived(aziot_key_common::KeyHandle, Vec<u8>),
 }
 
 fn handle_validation_key_id(keys: &mut keys::Keys) -> Result<&'static CStr, Error> {
@@ -565,19 +578,19 @@ fn handle_validation_key_id(keys: &mut keys::Keys) -> Result<&'static CStr, Erro
 }
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
-struct Sr<'a> {
-    key_id: KeyId<'a>,
+struct Sr<T> {
+    key_id: T,
     nonce: String,
 }
 
 fn key_handle_to_id(
     handle: &aziot_key_common::KeyHandle,
     keys: &mut keys::Keys,
-) -> Result<(KeyId<'static>, CString), Error> {
+) -> Result<(KeyId, CString), Error> {
     fn key_handle_to_id_inner(
         handle: &aziot_key_common::KeyHandle,
         keys: &mut keys::Keys,
-    ) -> Result<KeyId<'static>, Error> {
+    ) -> Result<StoredKeyId, Error> {
         // DEVNOTE:
         //
         // Map errors from using the handle validation key to Error::Internal instead of relying on `?`,
@@ -621,42 +634,56 @@ fn key_handle_to_id(
             return Err(Error::invalid_parameter("handle", "invalid handle"));
         }
 
-        let sr: Sr<'static> = serde_json::from_str(&sr)
+        let sr: Sr<StoredKeyId> = serde_json::from_str(&sr)
             .map_err(|_e| Error::invalid_parameter("handle", "invalid handle"))?;
 
         Ok(sr.key_id)
     }
 
     Ok(match key_handle_to_id_inner(handle, keys)? {
-        KeyId::KeyPair(id) => {
-            let id_cstr = CString::new(id.clone().into_owned())
-                .map_err(|err| Error::invalid_parameter("handle", err))?;
+        StoredKeyId::KeyPair(id) => {
+            let id_cstr =
+                CString::new(id.as_str()).map_err(|err| Error::invalid_parameter("handle", err))?;
             (KeyId::KeyPair(id), id_cstr)
         }
-        KeyId::Key(id) => {
-            let id_cstr = CString::new(id.clone().into_owned())
-                .map_err(|err| Error::invalid_parameter("handle", err))?;
+        StoredKeyId::Key(id) => {
+            let id_cstr =
+                CString::new(id.as_str()).map_err(|err| Error::invalid_parameter("handle", err))?;
             (KeyId::Key(id), id_cstr)
         }
-        KeyId::Derived(base_handle, derivation_data) => {
+        StoredKeyId::Derived(base_id, derivation_data) => {
+            let base_id_cstr =
+                CString::new(base_id).map_err(|err| Error::invalid_parameter("handle", err))?;
+            (KeyId::Derived(derivation_data), base_id_cstr)
+        }
+        // Keep accepting single-level legacy derived handles across upgrades.
+        // This preserves compatibility and does not revoke already-issued handles.
+        StoredKeyId::LegacyDerived(base_handle, derivation_data) => {
             let base_id = match key_handle_to_id_inner(&base_handle, keys)? {
-                KeyId::KeyPair(id) | KeyId::Key(id) => id,
-                KeyId::Derived(..) => {
+                StoredKeyId::KeyPair(id) | StoredKeyId::Key(id) => id,
+                StoredKeyId::Derived(..) | StoredKeyId::LegacyDerived(..) => {
                     return Err(Error::invalid_parameter(
                         "handle",
                         "nested derived keys are not supported, import the outer derived key first",
                     ));
                 }
             };
-            let base_id_cstr = CString::new(base_id.into_owned())
-                .map_err(|err| Error::invalid_parameter("handle", err))?;
-            (KeyId::Derived(base_handle, derivation_data), base_id_cstr)
+            let base_id_cstr =
+                CString::new(base_id).map_err(|err| Error::invalid_parameter("handle", err))?;
+            (KeyId::Derived(derivation_data), base_id_cstr)
         }
     })
 }
 
 fn key_id_to_handle(
-    id: &KeyId<'_>,
+    id: &IssuedKeyId<'_>,
+    keys: &mut keys::Keys,
+) -> Result<aziot_key_common::KeyHandle, Error> {
+    sign_key_id(id, keys)
+}
+
+fn sign_key_id<T: serde::Serialize>(
+    id: &T,
     keys: &mut keys::Keys,
 ) -> Result<aziot_key_common::KeyHandle, Error> {
     let engine = base64::engine::general_purpose::STANDARD;
@@ -667,12 +694,9 @@ fn key_id_to_handle(
             .map_err(|err| Error::Internal(InternalError::GenerateNonce(err)))?;
         let nonce = base64::Engine::encode(&engine, &nonce[..]);
 
-        let sr = Sr {
-            key_id: id.borrow(),
-            nonce,
-        };
-        let sr = serde_json::to_string(&sr).expect("cannot fail to convert Sr to JSON");
-        sr
+        let sr = Sr { key_id: id, nonce };
+        serde_json::to_string(&sr)
+            .map_err(|err| Error::Internal(InternalError::SerializeHandle(err)))?
     };
 
     let handle_validation_key = handle_validation_key_id(keys)?;
@@ -712,4 +736,322 @@ fn principal_to_map(
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CString;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::path::PathBuf;
+
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    use aziot_key_common::{CreateKeyValue, EncryptMechanism, KeyHandle, KeyUsage, SignMechanism};
+    use aziot_keyd_config::Principal;
+
+    use super::{Api, Error, StoredKeyId, keys, principal_to_map, sign_key_id};
+
+    struct TestHome(PathBuf);
+
+    impl Drop for TestHome {
+        fn drop(&mut self) {
+            if let Err(err) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("could not clean up keyd test directory: {err}");
+            }
+        }
+    }
+
+    fn decode_handle(handle: &KeyHandle) -> (String, String) {
+        let (sr_b64, sig_b64) = handle
+            .0
+            .strip_prefix("sr=")
+            .expect("handle must start with sr=")
+            .split_once("&sig=")
+            .expect("handle must include &sig=");
+        let payload = String::from_utf8(STANDARD.decode(sr_b64).expect("valid base64 sr"))
+            .expect("valid utf8 sr");
+        (payload, sig_b64.to_owned())
+    }
+
+    #[test]
+    fn derived_handles_attenuate_bearer_capability_and_preserve_compatibility() {
+        const OWNER: libc::uid_t = 1201;
+        const RECIPIENT: libc::uid_t = 1202;
+        const BASE_ID: &str = "aziot_identityd_master_id";
+        const PAIR_ID: &str = "test-pair";
+        const MODULE_A_CONTEXT: &[u8] = b"moduleA:gen1:primary";
+        const MODULE_B_CONTEXT: &[u8] = b"moduleB:gen2:primary";
+
+        // The software libaziot-keys backend stores homedir_path in process-wide state,
+        // so these real-backend checks run sequentially in one isolated directory
+        // placed beside the test binary (never in /tmp).
+        // `home` is declared before `api` so normal scope cleanup drops `api` before
+        // removing the directory on return, error, and panic unwinding.
+        let mut suffix = [0_u8; 8];
+        openssl::rand::rand_bytes(&mut suffix).expect("rand_bytes");
+        let path = std::env::current_exe()
+            .expect("current_exe")
+            .with_file_name(format!(
+                "keyd-handle-test-{:016x}",
+                u64::from_ne_bytes(suffix)
+            ));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .expect("create test home");
+        let home = TestHome(path);
+
+        let mut keys = keys::Keys::new().expect("load libaziot-keys");
+        let home_path = CString::new(home.0.as_os_str().as_encoded_bytes()).expect("home CString");
+        keys.set_parameter(c"homedir_path", &home_path)
+            .expect("set homedir_path");
+
+        let mut api = Api {
+            keys,
+            principals: principal_to_map(vec![Principal {
+                uid: OWNER,
+                keys: vec![BASE_ID.into(), PAIR_ID.into()],
+            }]),
+        };
+
+        // 1. Direct acquisition remains UID-authorized.
+        let base = api
+            .create_key_if_not_exists(
+                BASE_ID,
+                CreateKeyValue::Generate,
+                &[KeyUsage::Derive, KeyUsage::Sign],
+                OWNER,
+            )
+            .expect("owner creates master key");
+        assert!(matches!(
+            api.load_key(BASE_ID, RECIPIENT),
+            Err(Error::Unauthorized(RECIPIENT, _))
+        ));
+
+        // 2. Newly issued derived handle uses DerivedV2 and does not carry the parent handle.
+        let module_a = api
+            .create_derived_key(&base, MODULE_A_CONTEXT)
+            .expect("create moduleA derived handle");
+        let module_b = api
+            .create_derived_key(&base, MODULE_B_CONTEXT)
+            .expect("create moduleB derived handle");
+
+        let (payload, signature) = decode_handle(&module_a);
+        assert!(
+            !payload.contains(&base.0),
+            "derived handle must not contain parent bearer handle"
+        );
+        assert!(
+            !payload.contains("sr=") && !payload.contains("sig="),
+            "derived handle payload must not embed any signed handle"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&payload).expect("valid JSON sr");
+        assert!(
+            parsed["key_id"].get("DerivedV2").is_some(),
+            "new derived handle must use DerivedV2 discriminator"
+        );
+        assert!(
+            parsed["key_id"].get("Derived").is_none(),
+            "new derived handle must not use legacy Derived discriminator"
+        );
+
+        // Bare base key ID is not a bearer handle.
+        let bare_base = KeyHandle(BASE_ID.to_owned());
+        assert!(matches!(
+            api.create_derived_key(&bare_base, MODULE_B_CONTEXT),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+        assert!(matches!(
+            api.sign(&bare_base, SignMechanism::HmacSha256, b"digest"),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+
+        // 3. Bearer operations on the attenuated handle remain supported without UID checks.
+        let module_a_key = api
+            .export_derived_key(&module_a)
+            .expect("export moduleA derived key");
+        let module_b_key = api
+            .export_derived_key(&module_b)
+            .expect("export moduleB derived key");
+        assert_ne!(
+            module_a_key, module_b_key,
+            "distinct derivation contexts must yield distinct keys"
+        );
+
+        let module_a_sig = api
+            .sign(&module_a, SignMechanism::HmacSha256, b"sas-payload")
+            .expect("sign with moduleA derived handle");
+        let module_b_sig = api
+            .sign(&module_b, SignMechanism::HmacSha256, b"sas-payload")
+            .expect("sign with moduleB derived handle");
+        assert_ne!(module_a_sig, module_b_sig);
+
+        let aead = EncryptMechanism::Aead {
+            iv: vec![0_u8; 12],
+            aad: b"aad".to_vec(),
+        };
+        let ciphertext = api
+            .encrypt(&module_a, aead.clone(), b"plaintext")
+            .expect("AEAD encrypt with DerivedV2");
+        assert_eq!(
+            api.decrypt(&module_a, aead.clone(), &ciphertext)
+                .expect("AEAD decrypt with DerivedV2"),
+            b"plaintext"
+        );
+
+        // 4. Nested derivation, deletion, and incompatible mechanisms remain blocked.
+        assert!(matches!(
+            api.create_derived_key(&module_a, MODULE_B_CONTEXT),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+        assert!(matches!(
+            api.delete_key(&module_a),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+        assert!(matches!(
+            api.delete_key_pair(&module_a),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+        assert!(matches!(
+            api.sign(&module_a, SignMechanism::Ecdsa, b"digest"),
+            Err(Error::InvalidParameter(Some(("mechanism", _))))
+        ));
+        assert!(matches!(
+            api.encrypt(&module_a, EncryptMechanism::RsaPkcs1, b"plaintext"),
+            Err(Error::InvalidParameter(Some(("mechanism", _))))
+        ));
+
+        // 5. Tampering with DerivedV2 payload (nonce, base_id, derivation_data, or type) fails.
+        let tampered_payloads = [
+            {
+                let mut v = parsed.clone();
+                v["nonce"] = "tampered".into();
+                v
+            },
+            {
+                let mut v = parsed.clone();
+                v["key_id"]["DerivedV2"][0] = "other-key".into();
+                v
+            },
+            {
+                let mut v = parsed.clone();
+                v["key_id"]["DerivedV2"][1] = serde_json::json!(MODULE_B_CONTEXT);
+                v
+            },
+            {
+                let mut v = parsed.clone();
+                v["key_id"] = serde_json::json!({ "Key": BASE_ID });
+                v
+            },
+        ];
+        for tampered in tampered_payloads {
+            let handle = KeyHandle(format!(
+                "sr={}&sig={signature}",
+                STANDARD.encode(tampered.to_string())
+            ));
+            assert!(matches!(
+                api.export_derived_key(&handle),
+                Err(Error::InvalidParameter(Some(("handle", _))))
+            ));
+        }
+
+        // 6. Legacy single-level Derived handles remain readable with identical crypto output.
+        let legacy_a = sign_key_id(
+            &StoredKeyId::LegacyDerived(base.clone(), MODULE_A_CONTEXT.to_vec()),
+            &mut api.keys,
+        )
+        .expect("sign legacy single-level derived handle");
+        assert_eq!(
+            api.export_derived_key(&legacy_a)
+                .expect("export legacy derived key"),
+            module_a_key
+        );
+        assert_eq!(
+            api.sign(&legacy_a, SignMechanism::HmacSha256, b"sas-payload")
+                .expect("sign with legacy derived handle"),
+            module_a_sig
+        );
+        assert_eq!(
+            api.decrypt(&legacy_a, aead, &ciphertext)
+                .expect("decrypt DerivedV2 ciphertext with legacy handle"),
+            b"plaintext"
+        );
+        assert!(matches!(
+            api.create_derived_key(&legacy_a, MODULE_B_CONTEXT),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+        assert!(matches!(
+            api.delete_key(&legacy_a),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+
+        // 7. Legacy negative cases: tampered inner handle, legacy-in-legacy, and DerivedV2-in-legacy.
+        let (base_payload, base_sig) = decode_handle(&base);
+        let mut tampered_base: serde_json::Value =
+            serde_json::from_str(&base_payload).expect("valid base JSON");
+        tampered_base["nonce"] = "tampered".into();
+        let tampered_base_handle = KeyHandle(format!(
+            "sr={}&sig={base_sig}",
+            STANDARD.encode(tampered_base.to_string())
+        ));
+        let legacy_bad_inner = sign_key_id(
+            &StoredKeyId::LegacyDerived(tampered_base_handle, MODULE_A_CONTEXT.to_vec()),
+            &mut api.keys,
+        )
+        .expect("sign legacy handle with tampered inner");
+        assert!(matches!(
+            api.export_derived_key(&legacy_bad_inner),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+
+        let legacy_nested = sign_key_id(
+            &StoredKeyId::LegacyDerived(legacy_a, MODULE_B_CONTEXT.to_vec()),
+            &mut api.keys,
+        )
+        .expect("sign nested legacy handle");
+        assert!(matches!(
+            api.export_derived_key(&legacy_nested),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+
+        let mixed_nested = sign_key_id(
+            &StoredKeyId::LegacyDerived(module_a, MODULE_B_CONTEXT.to_vec()),
+            &mut api.keys,
+        )
+        .expect("sign mixed nested handle");
+        assert!(matches!(
+            api.export_derived_key(&mixed_nested),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+
+        // 8. Key-pair public parameter lookup rejects derived and symmetric handles.
+        let pair = api
+            .create_key_pair_if_not_exists(PAIR_ID, Some("ec-p256"), OWNER)
+            .expect("create ec-p256 key pair");
+        let pair_child = api
+            .create_derived_key(&pair, MODULE_A_CONTEXT)
+            .expect("create derived handle from key pair");
+        let legacy_pair_child = sign_key_id(
+            &StoredKeyId::LegacyDerived(pair.clone(), MODULE_A_CONTEXT.to_vec()),
+            &mut api.keys,
+        )
+        .expect("sign legacy derived handle from key pair");
+        assert!(
+            api.get_key_pair_public_parameter(&pair, "algorithm")
+                .is_ok()
+        );
+        assert!(matches!(
+            api.get_key_pair_public_parameter(&pair_child, "algorithm"),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+        assert!(matches!(
+            api.get_key_pair_public_parameter(&legacy_pair_child, "algorithm"),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+        assert!(matches!(
+            api.get_key_pair_public_parameter(&base, "algorithm"),
+            Err(Error::InvalidParameter(Some(("handle", _))))
+        ));
+    }
 }

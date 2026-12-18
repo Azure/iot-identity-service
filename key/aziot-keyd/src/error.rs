@@ -61,6 +61,7 @@ pub enum InternalError {
     LoadKeyPair(crate::keys::LoadKeyPairError),
     LoadLibrary(crate::keys::LoadLibraryError),
     ReadConfig(Box<dyn std::error::Error + Send + Sync>),
+    SerializeHandle(serde_json::Error),
     SetLibraryParameter(crate::keys::SetLibraryParameterError),
     Sign(crate::keys::SignError),
     Verify(crate::keys::VerifyError),
@@ -86,6 +87,7 @@ impl std::fmt::Display for InternalError {
             InternalError::LoadKeyPair(_) => f.write_str("could not load key pair"),
             InternalError::LoadLibrary(_) => f.write_str("could not load libaziot-keys"),
             InternalError::ReadConfig(_) => f.write_str("could not read config"),
+            InternalError::SerializeHandle(_) => f.write_str("could not serialize key handle"),
             InternalError::SetLibraryParameter(_) => {
                 f.write_str("could not set parameter on libaziot-keys")
             }
@@ -113,6 +115,7 @@ impl std::error::Error for InternalError {
             InternalError::LoadKeyPair(err) => Some(err),
             InternalError::LoadLibrary(err) => Some(err),
             InternalError::ReadConfig(err) => Some(&**err),
+            InternalError::SerializeHandle(err) => Some(err),
             InternalError::SetLibraryParameter(err) => Some(err),
             InternalError::Sign(err) => Some(err),
             InternalError::Verify(err) => Some(err),
