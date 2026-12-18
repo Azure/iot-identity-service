@@ -1,7 +1,7 @@
 Source: aziot-identity-service
 Section: admin
 Priority: optional
-Maintainer: Azure IoT Edge Devs <iotedgedevleads@microsoft.com>
+Maintainer: Azure IoT Edge Devs <edgedevs@microsoft.com>
 Build-Depends: debhelper-compat (= 12)
 Standards-Version: 3.9.8
 Homepage: https://github.com/azure/iot-identity-service
