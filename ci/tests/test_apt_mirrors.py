@@ -1,0 +1,119 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+CI = Path(__file__).resolve().parents[1]
+MIRRORS = {
+    "UBUNTU_ARCHIVE_URI": "http://ubuntu.example/ubuntu",
+    "UBUNTU_PORTS_URI": "http://ports.example/ubuntu-ports",
+    "DEBIAN_ARCHIVE_URI": "http://debian.example/debian",
+    "DEBIAN_SECURITY_URI": "http://debian.example/debian-security",
+}
+
+
+class AptMirrorTests(unittest.TestCase):
+    def test_installer_uses_mirrors_before_apt_for_each_package_target(self):
+        for os_name, suite in (("debian:12", "bookworm"), ("ubuntu:22.04", "jammy"),
+                               ("ubuntu:24.04", "noble")):
+            for arch in ("amd64", "arm32v7", "aarch64"):
+                for overrides in ({}, MIRRORS):
+                    with self.subTest(os=os_name, arch=arch, mirrors=bool(overrides)):
+                        self.run_installer(os_name, suite, arch, overrides)
+
+    def run_installer(self, os_name, suite, arch, overrides):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apt = root / "apt"
+            sources = apt / "sources.list.d"
+            sources.mkdir(parents=True)
+            if os_name.startswith("debian"):
+                (sources / "debian.sources").write_text(
+                    f"Types: deb\nURIs: http://deb.debian.org/debian\nSuites: {suite} {suite}-updates\n"
+                    "Components: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n"
+                    f"Types: deb\nURIs: http://deb.debian.org/debian-security\nSuites: {suite}-security\n"
+                    "Components: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n"
+                )
+            elif suite == "jammy":
+                (apt / "sources.list").write_text(
+                    f"deb http://archive.ubuntu.com/ubuntu/ {suite} main universe\n"
+                    f"deb http://security.ubuntu.com/ubuntu/ {suite}-security main universe\n"
+                )
+            else:
+                (sources / "ubuntu.sources").write_text(
+                    "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\n"
+                    f"Suites: {suite} {suite}-updates\nComponents: main universe\n"
+                    "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\n"
+                    "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\n"
+                    f"Suites: {suite}-security\nComponents: main universe\n"
+                    "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
+                )
+            installer = root / "install-build-deps.sh"
+            installer.write_text((CI / installer.name).read_text().replace("/etc/apt", str(apt)))
+            (root / "configure-apt-mirrors.sh").write_text(
+                (CI / "configure-apt-mirrors.sh").read_text().replace("/etc/apt", str(apt))
+            )
+            snapshot = root / "snapshot"
+            env = {k: v for k, v in os.environ.items() if k not in MIRRORS}
+            env.update(overrides, OS=os_name, ARCH=arch, SNAPSHOT=str(snapshot), APT=str(apt))
+            result = subprocess.run(
+                ["bash", "-c", 'set -e\n'
+                 'apt-get() { if [ "$1" = update ]; then cp -r "$APT" "$SNAPSHOT"; fi; }\n'
+                 'dpkg() { :; }\n'
+                 'git() { exit 0; }\n'
+                 'source "$1"\n', "test", str(installer)],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(snapshot.is_dir(), result.stdout)
+            text = "\n".join(p.read_text() for p in snapshot.rglob("*") if p.is_file())
+            self.assertIn(suite + "-security", text)
+            if overrides:
+                self.assertNotIn("deb.debian.org", text)
+                self.assertNotIn("archive.ubuntu.com", text)
+                self.assertNotIn("security.ubuntu.com", text)
+                self.assertNotIn("ports.ubuntu.com", text)
+                if os_name.startswith("debian"):
+                    self.assertIn("http://debian.example/debian/", text)
+                    self.assertIn("http://debian.example/debian-security/", text)
+                else:
+                    self.assertIn("http://ubuntu.example/ubuntu/", text)
+            else:
+                self.assertNotIn(".example", text)
+            if not os_name.startswith("debian") and arch != "amd64":
+                alias = "armhf" if arch == "arm32v7" else "arm64"
+                port_file = "ports.list" if suite == "jammy" else "ubuntu.ports.sources"
+                port_text = (snapshot / "sources.list.d" / port_file).read_text()
+                host = "ports.example" if overrides else "ports.ubuntu.com"
+                self.assertIn(f"http://{host}/ubuntu-ports/", port_text)
+                self.assertNotIn("archive.ubuntu.com", port_text)
+                self.assertNotIn("ubuntu.example", port_text)
+                self.assertIn(alias, port_text)
+                self.assertIn("amd64", text)
+
+    def test_invalid_mirror_fails_before_apt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "apt-called"
+            installer = root / "install-build-deps.sh"
+            installer.write_text(
+                (CI / installer.name).read_text().replace("/etc/apt", str(root / "apt"))
+            )
+            (root / "configure-apt-mirrors.sh").write_text(
+                (CI / "configure-apt-mirrors.sh").read_text().replace("/etc/apt", str(root / "apt"))
+            )
+            env = dict(os.environ, OS="debian:12", ARCH="amd64",
+                       DEBIAN_ARCHIVE_URI="file:///invalid", LOG=str(log))
+            result = subprocess.run(
+                ["bash", "-c", 'set -e\napt-get() { touch "$LOG"; }\nsource "$1"',
+                 "test", str(installer)],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(log.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

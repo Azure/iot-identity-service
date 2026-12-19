@@ -20,6 +20,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
             export DEBIAN_FRONTEND=noninteractive
             export TZ=UTC
 
+            sh "$(dirname "${BASH_SOURCE[0]}")/configure-apt-mirrors.sh" || return
             apt-get update
             apt-get upgrade -y
             apt-get install -y \
@@ -33,6 +34,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
             export TZ=UTC
 
             dpkg --add-architecture armhf
+            sh "$(dirname "${BASH_SOURCE[0]}")/configure-apt-mirrors.sh" || return
             apt-get update
             apt-get upgrade -y
             apt-get install -y --no-install-recommends \
@@ -48,6 +50,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
             export TZ=UTC
 
             dpkg --add-architecture arm64
+            sh "$(dirname "${BASH_SOURCE[0]}")/configure-apt-mirrors.sh" || return
             apt-get update
             apt-get upgrade -y
             apt-get install -y --no-install-recommends \
@@ -100,6 +103,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
                 >/etc/apt/sources.list.d/ports.list
 
             dpkg --add-architecture armhf
+            sh "$(dirname "${BASH_SOURCE[0]}")/configure-apt-mirrors.sh" || return
             apt-get update
             apt-get upgrade -y
             apt-get install -y --no-install-recommends \
@@ -128,6 +132,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
                 >/etc/apt/sources.list.d/ports.list
 
             dpkg --add-architecture arm64
+            sh "$(dirname "${BASH_SOURCE[0]}")/configure-apt-mirrors.sh" || return
             apt-get update
             apt-get upgrade -y
             apt-get install -y --no-install-recommends \
@@ -173,6 +178,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
                 >/etc/apt/sources.list.d/ubuntu.ports.sources
 
             dpkg --add-architecture $arch_alias
+            sh "$(dirname "${BASH_SOURCE[0]}")/configure-apt-mirrors.sh" || return
             apt-get update
             apt-get upgrade -y
             apt-get install -y --no-install-recommends \

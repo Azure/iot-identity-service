@@ -1,5 +1,20 @@
 # Package contents
 
+## Build package repository overrides
+
+The build containers accept optional `UBUNTU_ARCHIVE_URI`, `UBUNTU_PORTS_URI`,
+`DEBIAN_ARCHIVE_URI`, and `DEBIAN_SECURITY_URI` environment variables. Unset
+variables preserve the public package sources. Each override is a complete HTTP
+or HTTPS repository URI, including its repository path.
+
+`ci/install-build-deps.sh` applies the overrides after creating architecture-specific
+sources and before APT runs. `UBUNTU_ARCHIVE_URI` replaces both Ubuntu archive and
+security sources; ARM target libraries use `UBUNTU_PORTS_URI`. Source suites,
+components, architecture restrictions, and signing-key settings remain unchanged.
+Dependency installation and signature verification are not disabled, and an
+unavailable mirror does not trigger a fallback to public sources. These overrides
+do not change Red Hat or AzureLinux dependency setup.
+
 ## Binaries and libraries
 
 ```
