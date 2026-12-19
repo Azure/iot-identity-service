@@ -54,7 +54,7 @@ case "$OS" in
             "packages/$TARGET_DIR/"
         ;;
 
-    'debian:12'|'ubuntu:22.04'|'ubuntu:24.04')
+    'debian:12'|'ubuntu:22.04'|'ubuntu:24.04'|'ubuntu:26.04')
         DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y dh-make debhelper
 
         # Ensure release candidates sort before the final release, as in the RPM builds.
@@ -75,6 +75,11 @@ case "$OS" in
             
             'ubuntu:24.04')
                 TARGET_DIR="ubuntu2404/$ARCH"
+                DBGSYM_EXT='ddeb'
+                ;;
+
+            'ubuntu:26.04')
+                TARGET_DIR="ubuntu2604/$ARCH"
                 DBGSYM_EXT='ddeb'
                 ;;
 

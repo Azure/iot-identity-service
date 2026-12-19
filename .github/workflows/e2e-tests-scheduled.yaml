@@ -75,11 +75,18 @@ jobs:
         - 'platform:el9'
         - 'ubuntu:22.04'
         - 'ubuntu:24.04'
+        - 'ubuntu:26.04'
         test_name:
         - 'manual-symmetric-key'
         - 'manual-x509'
         - 'dps-symmetric-key'
         - 'dps-x509'
+        exclude:
+        # Only main builds Ubuntu 26.04 packages.
+        - branch: 'release/1.6'
+          os: 'ubuntu:26.04'
+        - branch: 'release/1.5'
+          os: 'ubuntu:26.04'
 
       max-parallel: 10
 

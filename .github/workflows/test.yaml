@@ -22,6 +22,7 @@ jobs:
         - 'redhat/ubi9:latest'
         - 'ubuntu:22.04'
         - 'ubuntu:24.04'
+        - 'ubuntu:26.04'
         arch:
         - 'amd64'
 
@@ -78,6 +79,7 @@ jobs:
         - 'redhat/ubi9:latest'
         - 'ubuntu:22.04'
         - 'ubuntu:24.04'
+        - 'ubuntu:26.04'
         pkcs11_backend:
         - '' # filesystem keys
         - 'softhsm'

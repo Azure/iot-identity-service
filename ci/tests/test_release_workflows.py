@@ -1,3 +1,4 @@
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -55,9 +56,23 @@ class ReleaseWorkflowTests(unittest.TestCase):
             checkout = next(step for step in job["steps"] if "uses" in step)
             self.assertEqual(checkout["with"]["ref"], "${{ matrix.branch }}")
         matrix = jobs["test-run"]["strategy"]["matrix"]
-        self.assertEqual(
-            len(matrix["branch"]) * len(matrix["os"]) * len(matrix["test_name"]), 48
-        )
+        axes = ("branch", "os", "test_name")
+        self.assertLessEqual(set(matrix), set(axes) | {"exclude"})
+        exclusions = matrix.get("exclude", [])
+        actual = {
+            values
+            for values in product(*(matrix[axis] for axis in axes))
+            if not any(
+                all(dict(zip(axes, values)).get(key) == value for key, value in rule.items())
+                for rule in exclusions
+            )
+        }
+        existing_os = ("debian:12", "platform:el9", "ubuntu:22.04", "ubuntu:24.04")
+        scenarios = ("manual-symmetric-key", "manual-x509", "dps-symmetric-key", "dps-x509")
+        expected: set[tuple[str, str, str]] = set(product(BRANCHES, existing_os, scenarios))
+        expected.update(product(("main",), ("ubuntu:26.04",), scenarios))
+        self.assertEqual(len(actual), 52)
+        self.assertEqual(actual, expected)
 
     def test_weekly_dispatch_uses_each_branch_workflow(self):
         scheduled = workflow("packages-scheduled.yaml")
