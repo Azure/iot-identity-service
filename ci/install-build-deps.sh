@@ -276,6 +276,7 @@ rustup set profile minimal
 
 BINDGEN_VERSION='0.72.1'
 CBINDGEN_VERSION='0.29.2'
+TARPAULIN_VERSION='0.35.4'
 
 case "$ARCH" in
     'amd64')
@@ -296,12 +297,15 @@ esac
 
 # Skip for Azure Linux because it installs the following as part of the specfile.
 if [[ "${OS#mariner}" == "$OS" && "${OS#azurelinux}" == "$OS" ]]; then
-    cargo install bindgen-cli --version "=$BINDGEN_VERSION" --locked
+    # cargo install ignores project-local configuration unless it is passed explicitly.
+    cargo_config="$(dirname "${BASH_SOURCE[0]}")/../.cargo/config.toml"
 
-    cargo install cbindgen --version "=$CBINDGEN_VERSION" --locked
+    cargo install --config "$cargo_config" bindgen-cli --version "=$BINDGEN_VERSION" --locked
+
+    cargo install --config "$cargo_config" cbindgen --version "=$CBINDGEN_VERSION" --locked
 
     if [ "$OS:$ARCH" = 'ubuntu:22.04:amd64' ]; then
-        cargo install cargo-tarpaulin --version '^0.20' --locked
+        cargo install --config "$cargo_config" cargo-tarpaulin --version "=$TARPAULIN_VERSION" --locked
     fi
 fi
 

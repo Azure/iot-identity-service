@@ -1,0 +1,89 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import tomllib
+import unittest
+
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+class CargoConfigTests(unittest.TestCase):
+    def run_installer(self, os_name, arch, relative=False):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project with spaces"
+            ci = project / "ci"
+            ci.mkdir(parents=True)
+            shutil.copy(REPO / "ci/install-build-deps.sh", ci)
+            config = project / ".cargo/config.toml"
+            config.parent.mkdir()
+            shutil.copy(REPO / ".cargo/config.toml", config)
+            home = root / "home"
+            (home / ".cargo/bin").mkdir(parents=True)
+            (home / ".cargo/bin/rustup").touch()
+            log = root / "cargo-calls"
+            installer = ci / "install-build-deps.sh"
+            source = installer.relative_to(root) if relative else installer
+            env = dict(os.environ, HOME=str(home), CARGO_HOME=str(home / ".cargo"),
+                       OS=os_name, ARCH=arch, DISABLE_FOR_CODEQL="1",
+                       CARGO_CALLS=str(log))
+            result = subprocess.run(
+                ["bash", "-c", 'set -e\n'
+                 'rustup() { :; }\n'
+                 'cargo() { printf "%s\\0" "$@" >> "$CARGO_CALLS"; '
+                 'printf "\\n" >> "$CARGO_CALLS"; }\n'
+                 'source "$1"\n', "test", str(source)],
+                cwd=root, env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = log.read_text().splitlines() if log.exists() else []
+            tools = []
+            for call in calls:
+                args = call.rstrip("\0").split("\0")
+                self.assertIn("--config", args)
+                index = args.index("--config")
+                path = Path(args[index + 1])
+                if not path.is_absolute():
+                    path = root / path
+                self.assertEqual(path.resolve(), config)
+                self.assertEqual(tomllib.loads(path.read_text())["source"]["crates-io"],
+                                 {"replace-with": "iotedge_PublicPackages"})
+                tools.append(args[:index] + args[index + 2:])
+            target_config = home / ".cargo/config.toml"
+            if os_name.startswith(("debian:", "ubuntu:")) and arch != "amd64":
+                linker = "arm-linux-gnueabihf-gcc" if arch == "arm32v7" else "aarch64-linux-gnu-gcc"
+                self.assertIn(f'linker = "{linker}"', target_config.read_text())
+            return tools
+
+    def test_all_tools_use_project_config_from_outside_the_project(self):
+        for relative in (False, True):
+            with self.subTest(relative=relative):
+                self.assertEqual(self.run_installer("ubuntu:22.04", "amd64", relative), [
+                    ["install", "bindgen-cli", "--version", "=0.72.1", "--locked"],
+                    ["install", "cbindgen", "--version", "=0.29.2", "--locked"],
+                    ["install", "cargo-tarpaulin", "--version", "=0.35.4", "--locked"],
+                ])
+
+    def test_other_targets_keep_tool_selection_and_cross_linkers(self):
+        targets = [(os_name, arch)
+                   for os_name in ("debian:12", "ubuntu:24.04")
+                   for arch in ("amd64", "arm32v7", "aarch64")]
+        targets += [("platform:el8", "amd64"), ("platform:el9", "amd64")]
+        for os_name, arch in targets:
+            with self.subTest(os=os_name, arch=arch):
+                self.assertEqual(self.run_installer(os_name, arch), [
+                    ["install", "bindgen-cli", "--version", "=0.72.1", "--locked"],
+                    ["install", "cbindgen", "--version", "=0.29.2", "--locked"],
+                ])
+
+    def test_azurelinux_still_skips_cargo_tool_installation(self):
+        for arch in ("amd64", "aarch64"):
+            with self.subTest(arch=arch):
+                self.assertEqual(self.run_installer("azurelinux:3", arch), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
