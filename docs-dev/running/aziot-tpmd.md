@@ -1,6 +1,8 @@
 # Configuring and running `aziot-tpmd`
 
-Configuration consists of the main config file (default `/etc/aziot/tpmd/config.toml`) and any number of principal files in the config directory (`/etc/aziot/tpmd/config.d`).
+Configuration consists of the main config file (default `/etc/aziot/tpmd/config.toml`) and any number of override files in the config directory (`/etc/aziot/tpmd/config.d`).
+
+Only root and the service account configured at build time as `USER_AZIOTID` (normally `aziotid`, or root for the snap) can call the TPM API. The service checks the peer UID on the Unix socket, independently of the socket's file permissions.
 
 The main config file and all files in the config directory must be readable by the user you will run the service as. The default main config file and config directory can be overridden with the environment variables `AZIOT_TPMD_CONFIG` and `AZIOT_TPMD_CONFIG_DIR`, respectively.
 
@@ -28,7 +30,7 @@ aziot_tpmd = "unix:///run/aziot/tpmd.sock"
 
     - The `aziot_tpmd` value denotes the endpoint that this service will accept connections on.
 
-    Endpoints can be `unix` URIs where the URI contains a path of a UDS socket, `http` URIs with a host (and optional port).
+    Use a `unix` URI containing the path to a Unix domain socket. TCP listeners are not supported, including under socket activation.
 
     Note that the `[endpoints]` section is only parsed in debug builds, since it's only meant to be overridden for testing and development. For production, the section is ignored and the hard-coded defaults (same as the example above) are used.
 
