@@ -172,7 +172,7 @@ case "$OS" in
         tar xf "cbindgen-$CBINDGEN_VERSION.tar.gz" --no-same-owner
         pushd "/tmp/cbindgen-$CBINDGEN_VERSION"
         cp /src/rust-toolchain.toml .
-        cargo vendor vendor
+        cargo vendor --respect-source-config --config "/src/.cargo/config.toml" vendor
         mkdir -p .cargo
         cat > .cargo/config.toml << EOF
 [source.crates-io]
@@ -190,7 +190,7 @@ EOF
         tar xf "rust-bindgen-$BINDGEN_VERSION.tar.gz" --no-same-owner
         pushd "/tmp/rust-bindgen-$BINDGEN_VERSION"
         cp /src/rust-toolchain.toml .
-        cargo vendor vendor
+        cargo vendor --respect-source-config --config "/src/.cargo/config.toml" vendor
         mkdir -p .cargo
         cat > .cargo/config.toml << EOF
 [source.crates-io]

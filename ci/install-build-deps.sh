@@ -193,6 +193,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
             export DEBIAN_FRONTEND=noninteractive
             export TZ=UTC
 
+            sh "$(dirname "${BASH_SOURCE[0]}")/configure-apt-mirrors.sh" || return
             apt-get update
             apt-get upgrade -y
             apt-get install -y \

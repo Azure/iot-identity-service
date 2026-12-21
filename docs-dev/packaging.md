@@ -13,7 +13,16 @@ security sources; ARM target libraries use `UBUNTU_PORTS_URI`. Source suites,
 components, architecture restrictions, and signing-key settings remain unchanged.
 Dependency installation and signature verification are not disabled, and an
 unavailable mirror does not trigger a fallback to public sources. These overrides
-do not change Red Hat or AzureLinux dependency setup.
+do not change Red Hat or snap dependency setup.
+
+AzureLinux packaging also applies the overrides to its Ubuntu build container
+before APT runs: native AMD64 uses `UBUNTU_ARCHIVE_URI`, and native ARM64 uses
+`UBUNTU_PORTS_URI`. The caller must forward those variables into the container.
+AzureLinux's RPM repositories are unchanged. Vendoring the product and the
+AzureLinux cbindgen/bindgen source archives uses the existing project Cargo feed
+configuration; the resulting source archives retain their offline vendor setup.
+The tool source workspaces can require additional feed packages beyond those
+needed for `cargo install --locked` of their published CLI packages.
 
 ## Binaries and libraries
 

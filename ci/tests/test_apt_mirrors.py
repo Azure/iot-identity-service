@@ -15,6 +15,12 @@ MIRRORS = {
 
 
 class AptMirrorTests(unittest.TestCase):
+    def test_azurelinux_uses_native_ubuntu_mirrors(self):
+        for arch in ("amd64", "aarch64"):
+            for overrides in ({}, MIRRORS):
+                with self.subTest(arch=arch, mirrors=bool(overrides)):
+                    self.run_installer("azurelinux:3", "jammy", arch, overrides)
+
     def test_installer_uses_mirrors_before_apt_for_each_package_target(self):
         for os_name, suite in (("debian:12", "bookworm"), ("ubuntu:22.04", "jammy"),
                                ("ubuntu:24.04", "noble")):
@@ -37,9 +43,13 @@ class AptMirrorTests(unittest.TestCase):
                     "Components: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n"
                 )
             elif suite == "jammy":
+                native_ports = os_name == "azurelinux:3" and arch == "aarch64"
+                archive = ("http://ports.ubuntu.com/ubuntu-ports/" if native_ports
+                           else "http://archive.ubuntu.com/ubuntu/")
+                security = archive if native_ports else "http://security.ubuntu.com/ubuntu/"
                 (apt / "sources.list").write_text(
-                    f"deb http://archive.ubuntu.com/ubuntu/ {suite} main universe\n"
-                    f"deb http://security.ubuntu.com/ubuntu/ {suite}-security main universe\n"
+                    f"deb {archive} {suite} main universe\n"
+                    f"deb {security} {suite}-security main universe\n"
                 )
             else:
                 (sources / "ubuntu.sources").write_text(
@@ -60,7 +70,8 @@ class AptMirrorTests(unittest.TestCase):
             env.update(overrides, OS=os_name, ARCH=arch, SNAPSHOT=str(snapshot), APT=str(apt))
             result = subprocess.run(
                 ["bash", "-c", 'set -e\n'
-                 'apt-get() { if [ "$1" = update ]; then cp -r "$APT" "$SNAPSHOT"; fi; }\n'
+                 'apt-get() { if [ "$1" = update ]; then cp -r "$APT" "$SNAPSHOT"; '
+                 'if [ "$OS" = azurelinux:3 ]; then exit 0; fi; fi; }\n'
                  'dpkg() { :; }\n'
                  'git() { exit 0; }\n'
                  'source "$1"\n', "test", str(installer)],
@@ -78,11 +89,13 @@ class AptMirrorTests(unittest.TestCase):
                 if os_name.startswith("debian"):
                     self.assertIn("http://debian.example/debian/", text)
                     self.assertIn("http://debian.example/debian-security/", text)
+                elif os_name == "azurelinux:3" and arch == "aarch64":
+                    self.assertIn("http://ports.example/ubuntu-ports/", text)
                 else:
                     self.assertIn("http://ubuntu.example/ubuntu/", text)
             else:
                 self.assertNotIn(".example", text)
-            if not os_name.startswith("debian") and arch != "amd64":
+            if os_name.startswith("ubuntu") and arch != "amd64":
                 alias = "armhf" if arch == "arm32v7" else "arm64"
                 port_file = "ports.list" if suite == "jammy" else "ubuntu.ports.sources"
                 port_text = (snapshot / "sources.list.d" / port_file).read_text()
@@ -104,15 +117,22 @@ class AptMirrorTests(unittest.TestCase):
             (root / "configure-apt-mirrors.sh").write_text(
                 (CI / "configure-apt-mirrors.sh").read_text().replace("/etc/apt", str(root / "apt"))
             )
-            env = dict(os.environ, OS="debian:12", ARCH="amd64",
-                       DEBIAN_ARCHIVE_URI="file:///invalid", LOG=str(log))
-            result = subprocess.run(
-                ["bash", "-c", 'set -e\napt-get() { touch "$LOG"; }\nsource "$1"',
-                 "test", str(installer)],
-                env=env, text=True, capture_output=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse(log.exists())
+            for os_name, arch, name in (
+                ("debian:12", "amd64", "DEBIAN_ARCHIVE_URI"),
+                ("azurelinux:3", "amd64", "UBUNTU_ARCHIVE_URI"),
+                ("azurelinux:3", "aarch64", "UBUNTU_PORTS_URI"),
+            ):
+                with self.subTest(os=os_name, arch=arch):
+                    env = dict(os.environ, OS=os_name, ARCH=arch, LOG=str(log))
+                    env[name] = "file:///invalid"
+                    result = subprocess.run(
+                        ["bash", "-c", 'set -e\napt-get() { touch "$LOG"; exit 0; }\nsource "$1"',
+                         "test", str(installer)],
+                        env=env, text=True, capture_output=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("must be an HTTP or HTTPS repository URI", result.stderr)
+                    self.assertFalse(log.exists())
 
 
 if __name__ == "__main__":

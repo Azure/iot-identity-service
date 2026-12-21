@@ -131,6 +131,39 @@ class CargoConfigTests(unittest.TestCase):
             })
             self.assertEqual(config.read_text(), (REPO / ".cargo/config.toml").read_text())
 
+    def test_azurelinux_tool_sources_use_project_config_when_vendoring(self):
+        script = (REPO / "ci/package.sh").read_text()
+        for name, variable in (("cbindgen", "CBINDGEN_VERSION"), ("rust-bindgen", "BINDGEN_VERSION")):
+            with self.subTest(tool=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                project = root / "src"
+                config = project / ".cargo/config.toml"
+                config.parent.mkdir(parents=True)
+                shutil.copy(REPO / ".cargo/config.toml", config)
+                (project / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "stable"\n')
+                staged = root / f"{name}-fixture"
+                staged.mkdir()
+                block = f'pushd "/tmp/{name}-${variable}"'
+                recipe = block + script.split(block, 1)[1].split("        popd", 1)[0]
+                recipe = recipe.replace("/tmp/", str(root) + "/").replace("/src", str(project))
+                calls = root / "cargo-calls"
+                result = subprocess.run(
+                    ["bash", "-euc", 'cargo() { printf "%s\\0" "$@" > "$CARGO_CALLS"; }\n'
+                     + recipe],
+                    env=dict(os.environ, **{variable: "fixture"}, CARGO_CALLS=str(calls)),
+                    text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = calls.read_text().rstrip("\0").split("\0")
+                self.assertIn("--respect-source-config", args)
+                self.assertEqual(Path(args[args.index("--config") + 1]), config)
+                self.assertEqual(tomllib.loads((staged / ".cargo/config.toml").read_text()), {
+                    "source": {
+                        "crates-io": {"replace-with": "vendored-sources"},
+                        "vendored-sources": {"directory": "vendor"},
+                    },
+                })
+
 
 if __name__ == "__main__":
     unittest.main()
