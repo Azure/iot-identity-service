@@ -147,7 +147,7 @@ apps:
     sockets:
       unix:
         listen-stream: $SNAP_DATA/shared/sockets/aziot/tpmd.sock
-        socket-mode: 0666
+        socket-mode: 0600
 
 hooks:
   configure:

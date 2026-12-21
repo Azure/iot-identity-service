@@ -36,7 +36,7 @@ int aziot_tpm_sign_with_auth_key(
 
 ### Activate Auth Key
 
-Imports key that has been previously encrypted with the endorsement key and storage root key into the TPM key storage.
+Imports a key that has been previously encrypted with the endorsement key and storage root key into the TPM key storage. If parsing or TPM validation rejects the replacement, the current key is left in place.
 
 #### Request
 

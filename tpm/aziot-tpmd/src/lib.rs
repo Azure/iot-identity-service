@@ -9,26 +9,37 @@ use tss_minimal::{EsysContext, Marshal, Persistent, Unmarshal};
 
 use error::{Error, InternalError};
 
-#[allow(clippy::unused_async)]
 pub async fn main(
     config: Config,
     _: std::path::PathBuf,
     _: std::path::PathBuf,
-) -> Result<(http_common::Incoming, http::Service), Box<dyn std::error::Error>> {
-    let api = Api::new(&config).map_err(|e| Error::Internal(InternalError::InitTpm(e)))?;
-    let api = std::sync::Arc::new(tokio::sync::Mutex::new(api));
-
-    let service = http::Service { api };
-
+) -> Result<(http_common::Incoming, http::Authorized<http::Service>), Box<dyn std::error::Error>> {
     let incoming = config
         .endpoints
         .aziot_tpmd
+        .clone()
         .incoming(
             http_common::SOCKET_DEFAULT_PERMISSION,
             config.max_requests,
             None,
         )
         .await?;
+
+    // Check the actual listener: an inherited TCP listener would otherwise supply a synthetic UID 0.
+    if !matches!(incoming, http_common::Incoming::Unix { .. }) {
+        return Err(
+            std::io::Error::other("tpmd requires a Unix socket for peer authentication").into(),
+        );
+    }
+
+    let identityd_uid =
+        nix::unistd::User::from_name(env!("USER_AZIOTID"))?.map(|user| user.uid.as_raw());
+    let api = Api::new(&config).map_err(|e| Error::Internal(InternalError::InitTpm(e)))?;
+    let api = std::sync::Arc::new(tokio::sync::Mutex::new(api));
+    let service = http::Authorized {
+        inner: http::Service { api },
+        identityd_uid,
+    };
 
     Ok((incoming, service))
 }
@@ -166,23 +177,11 @@ impl Api {
 
     #[allow(clippy::missing_panics_doc)]
     pub fn import_auth_key(&mut self, mut key: &[u8]) -> tss_minimal::Result<()> {
-        if let Some(handle) = self.auth_key.take() {
-            let res = self.context.evict(
-                Persistent::OWNER_HIERARCHY,
-                &handle,
-                &Persistent::PASSWORD_SESSION,
-                0,
-            );
-
-            if let Err(e) = res {
-                // NOTE: It is likely that another process interacting with the
-                // TPM evicted the key.
-                log::warn!("could not evict previous auth key: {e}");
-            }
-        }
-
         let credential_blob = key.unmarshal()?;
         let secret = key.unmarshal()?;
+        let id_key_dup_blob = key.unmarshal()?;
+        let key_seed = key.unmarshal()?;
+        let id_key_public = key.unmarshal()?;
 
         let mut ek_auth = self.context.start_auth_session(
             tss_minimal::types::sys::DEF_TPM2_SE_POLICY,
@@ -213,10 +212,6 @@ impl Api {
             &secret,
         )?;
 
-        let id_key_dup_blob = key.unmarshal()?;
-        let key_seed = key.unmarshal()?;
-        let id_key_public = key.unmarshal()?;
-
         let id_key_private = self.context.import(
             &self.storage_root_key,
             &Persistent::PASSWORD_SESSION,
@@ -243,6 +238,24 @@ impl Api {
             &id_key_public,
         )?;
 
+        // Check that the candidate can perform the operation it will be used for before evicting anything.
+        self.context.hmac(
+            &auth_key_handle,
+            &Persistent::PASSWORD_SESSION,
+            types_sys::DEF_TPM2_ALG_SHA256,
+            b"auth key validation",
+        )?;
+
+        if let Some(handle) = &self.auth_key {
+            self.context.evict(
+                Persistent::OWNER_HIERARCHY,
+                handle,
+                &Persistent::PASSWORD_SESSION,
+                0,
+            )?;
+            self.auth_key = None;
+        }
+
         let auth_key_handle = self
             .context
             .evict(
@@ -250,11 +263,124 @@ impl Api {
                 &auth_key_handle,
                 &Persistent::PASSWORD_SESSION,
                 self.auth_key_index,
-            )?
+            )
+            .inspect_err(|err| log::error!("could not persist replacement auth key: {err}"))?
             .expect("Esys_EvictControl with a transient handle returns a persistent handle");
 
         self.auth_key = Some(auth_key_handle);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The shared connector already rejects TCP descriptors in release builds.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn rejects_an_inherited_tcp_listener() {
+        use std::os::fd::IntoRawFd;
+
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let config = Config {
+            endpoints: aziot_tpmd_config::Endpoints {
+                aziot_tpmd: http_common::Connector::Fd {
+                    fd: listener.into_raw_fd(),
+                },
+            },
+            ..test_config("not-a-tcti")
+        };
+
+        let Err(err) = main(config, Default::default(), Default::default()).await else {
+            panic!("a TCP listener must not be accepted");
+        };
+        assert!(err.to_string().contains("requires a Unix socket"));
+    }
+
+    #[test]
+    #[ignore = "requires AZIOT_TPMD_TEST_TCTI pointing to a fresh swtpm instance"]
+    fn rejected_import_preserves_the_persistent_key() {
+        let tcti = std::env::var("AZIOT_TPMD_TEST_TCTI").expect("set AZIOT_TPMD_TEST_TCTI");
+        assert!(tcti.starts_with("swtpm:"), "use a disposable software TPM");
+        let config = test_config(&tcti);
+        let mut api = Api::new(&config).unwrap();
+
+        // Seed the software TPM with a test-only signing key.
+        let public = types_sys::TPM2B_PUBLIC {
+            size: 0,
+            publicArea: types_sys::TPMT_PUBLIC {
+                type_: types_sys::DEF_TPM2_ALG_KEYEDHASH,
+                nameAlg: types_sys::DEF_TPM2_ALG_SHA256,
+                objectAttributes: types_sys::DEF_TPMA_OBJECT_FIXEDTPM
+                    | types_sys::DEF_TPMA_OBJECT_FIXEDPARENT
+                    | types_sys::DEF_TPMA_OBJECT_SENSITIVEDATAORIGIN
+                    | types_sys::DEF_TPMA_OBJECT_USERWITHAUTH
+                    | types_sys::DEF_TPMA_OBJECT_SIGN_ENCRYPT,
+                authPolicy: types_sys::TPM2B_DIGEST {
+                    size: 0,
+                    buffer: fill_tpm2b_buffer(&[]),
+                },
+                parameters: types_sys::TPMU_PUBLIC_PARMS {
+                    keyedHashDetail: types_sys::TPMS_KEYEDHASH_PARMS {
+                        scheme: types_sys::TPMT_KEYEDHASH_SCHEME {
+                            scheme: types_sys::DEF_TPM2_ALG_HMAC,
+                            details: types_sys::TPMU_SCHEME_KEYEDHASH {
+                                hmac: types_sys::TPMS_SCHEME_HMAC {
+                                    hashAlg: types_sys::DEF_TPM2_ALG_SHA256,
+                                },
+                            },
+                        },
+                    },
+                },
+                unique: types_sys::TPMU_PUBLIC_ID {
+                    keyedHash: types_sys::TPM2B_DIGEST {
+                        size: 0,
+                        buffer: fill_tpm2b_buffer(&[]),
+                    },
+                },
+            },
+        };
+        let key = api
+            .context
+            .create_primary(
+                &Persistent::PASSWORD_SESSION,
+                Persistent::OWNER_HIERARCHY,
+                &unsafe { std::mem::zeroed() },
+                &public,
+                None,
+            )
+            .unwrap();
+        api.auth_key = api
+            .context
+            .evict(
+                Persistent::OWNER_HIERARCHY,
+                &key,
+                &Persistent::PASSWORD_SESSION,
+                api.auth_key_index,
+            )
+            .unwrap();
+        drop(key);
+
+        let data = b"test message";
+        let digest = api.sign_with_auth_key(data).unwrap();
+        assert!(api.import_auth_key(&[]).is_err());
+        assert_eq!(api.sign_with_auth_key(data).unwrap(), digest);
+        drop(api);
+
+        let mut api = Api::new(&config).unwrap();
+        assert_eq!(api.sign_with_auth_key(data).unwrap(), digest);
+    }
+
+    fn test_config(tcti: &str) -> Config {
+        Config {
+            max_requests: http_common::Incoming::default_max_requests(),
+            shared: aziot_tpmd_config::SharedConfig {
+                tcti: std::ffi::CString::new(tcti).unwrap(),
+                ..Default::default()
+            },
+            endpoints: Default::default(),
+        }
     }
 }
