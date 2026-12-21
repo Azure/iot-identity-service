@@ -5,7 +5,7 @@ mod http;
 
 use aziot_tpmd_config::{Config, TpmAuthConfig};
 use tss_minimal::types::{fill_tpm2b_buffer, sys as types_sys};
-use tss_minimal::{EsysContext, Marshal, Persistent, Unmarshal};
+use tss_minimal::{EsysContext, Marshal, Persistent, Transient, Unmarshal};
 
 use error::{Error, InternalError};
 
@@ -175,7 +175,6 @@ impl Api {
         Ok(hmac.buffer[..usize::from(hmac.size)].to_vec())
     }
 
-    #[allow(clippy::missing_panics_doc)]
     pub fn import_auth_key(&mut self, mut key: &[u8]) -> tss_minimal::Result<()> {
         let credential_blob = key.unmarshal()?;
         let secret = key.unmarshal()?;
@@ -246,31 +245,46 @@ impl Api {
             b"auth key validation",
         )?;
 
-        if let Some(handle) = &self.auth_key {
-            self.context.evict(
-                Persistent::OWNER_HIERARCHY,
-                handle,
-                &Persistent::PASSWORD_SESSION,
-                0,
-            )?;
-            self.auth_key = None;
-        }
-
-        let auth_key_handle = self
-            .context
-            .evict(
-                Persistent::OWNER_HIERARCHY,
-                &auth_key_handle,
-                &Persistent::PASSWORD_SESSION,
-                self.auth_key_index,
-            )
-            .inspect_err(|err| log::error!("could not persist replacement auth key: {err}"))?
-            .expect("Esys_EvictControl with a transient handle returns a persistent handle");
-
-        self.auth_key = Some(auth_key_handle);
-
-        Ok(())
+        persist_auth_key(
+            &self.context,
+            &mut self.auth_key,
+            self.auth_key_index,
+            &auth_key_handle,
+        )
     }
+}
+
+fn persist_auth_key(
+    context: &EsysContext,
+    auth_key: &mut Option<Persistent>,
+    index: u32,
+    candidate: &Transient<'_>,
+) -> tss_minimal::Result<()> {
+    if let Some(handle) = auth_key {
+        match context.evict(
+            Persistent::OWNER_HIERARCHY,
+            handle,
+            &Persistent::PASSWORD_SESSION,
+            0,
+        ) {
+            Ok(_) => *auth_key = None,
+            // Another process may already have removed the key. Persistence cannot
+            // overwrite an occupied TPM index, so it is safe to try with the validated candidate.
+            Err(err) => log::warn!("could not evict previous auth key: {err}"),
+        }
+    }
+
+    let handle = context
+        .evict(
+            Persistent::OWNER_HIERARCHY,
+            candidate,
+            &Persistent::PASSWORD_SESSION,
+            index,
+        )
+        .inspect_err(|err| log::error!("could not persist replacement auth key: {err}"))?
+        .expect("Esys_EvictControl with a transient handle returns a persistent handle");
+    *auth_key = Some(handle);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -300,12 +314,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires AZIOT_TPMD_TEST_TCTI pointing to a fresh swtpm instance"]
-    fn rejected_import_preserves_the_persistent_key() {
-        let tcti = std::env::var("AZIOT_TPMD_TEST_TCTI").expect("set AZIOT_TPMD_TEST_TCTI");
+    fn auth_key_lifecycle_on_swtpm() {
+        // CI opts in with an isolated TPM. Never run this test against the default TPM.
+        let Some(tcti) = std::env::var_os("AZIOT_TPMD_TEST_TCTI") else {
+            return;
+        };
+        let tcti = tcti.to_str().unwrap();
         assert!(tcti.starts_with("swtpm:"), "use a disposable software TPM");
-        let config = test_config(&tcti);
+        let config = test_config(tcti);
         let mut api = Api::new(&config).unwrap();
+        assert!(api.auth_key.is_none(), "use a fresh software TPM");
 
         // Seed the software TPM with a test-only signing key.
         let public = types_sys::TPM2B_PUBLIC {
@@ -342,35 +360,67 @@ mod tests {
                 },
             },
         };
-        let key = api
-            .context
-            .create_primary(
-                &Persistent::PASSWORD_SESSION,
-                Persistent::OWNER_HIERARCHY,
-                &unsafe { std::mem::zeroed() },
-                &public,
-                None,
-            )
-            .unwrap();
-        api.auth_key = api
-            .context
-            .evict(
-                Persistent::OWNER_HIERARCHY,
-                &key,
-                &Persistent::PASSWORD_SESSION,
-                api.auth_key_index,
-            )
-            .unwrap();
+        let key = create_test_key(&api.context, &public);
+        persist_auth_key(&api.context, &mut api.auth_key, api.auth_key_index, &key).unwrap();
         drop(key);
+
+        // The TPM must reject the credential, not just the parser: the four
+        // length-prefixed fields are empty and the public area is well-formed.
+        let mut size = 0;
+        size.marshal(&public).unwrap();
+        let mut invalid_credential = vec![0; 8 + size];
+        (&mut invalid_credential[8..]).marshal(&public).unwrap();
+        let mut fields = invalid_credential.as_slice();
+        let _: types_sys::TPM2B_ID_OBJECT = fields.unmarshal().unwrap();
+        let _: types_sys::TPM2B_ENCRYPTED_SECRET = fields.unmarshal().unwrap();
+        let _: types_sys::TPM2B_PRIVATE = fields.unmarshal().unwrap();
+        let _: types_sys::TPM2B_ENCRYPTED_SECRET = fields.unmarshal().unwrap();
+        let _: types_sys::TPM2B_PUBLIC = fields.unmarshal().unwrap();
+        assert_eq!(fields, b"");
 
         let data = b"test message";
         let digest = api.sign_with_auth_key(data).unwrap();
-        assert!(api.import_auth_key(&[]).is_err());
-        assert_eq!(api.sign_with_auth_key(data).unwrap(), digest);
+        for blob in [&[][..], invalid_credential.as_slice()] {
+            assert!(api.import_auth_key(blob).is_err());
+            assert_eq!(api.sign_with_auth_key(data).unwrap(), digest);
+        }
         drop(api);
 
         let mut api = Api::new(&config).unwrap();
         assert_eq!(api.sign_with_auth_key(data).unwrap(), digest);
+
+        // A separate ESYS context removes the fixture key, leaving tpmd's cached handle stale.
+        let other = EsysContext::new(&config.shared.tcti).unwrap();
+        let old = other.from_tpm_public(api.auth_key_index, None).unwrap();
+        other
+            .evict(
+                Persistent::OWNER_HIERARCHY,
+                &old,
+                &Persistent::PASSWORD_SESSION,
+                0,
+            )
+            .unwrap();
+        assert!(other.from_tpm_public(api.auth_key_index, None).is_err());
+
+        let key = create_test_key(&api.context, &public);
+        persist_auth_key(&api.context, &mut api.auth_key, api.auth_key_index, &key).unwrap();
+        drop(key);
+        assert_eq!(api.sign_with_auth_key(data).unwrap(), digest);
+    }
+
+    fn create_test_key<'a>(
+        context: &'a EsysContext,
+        public: &types_sys::TPM2B_PUBLIC,
+    ) -> Transient<'a> {
+        context
+            .create_primary(
+                &Persistent::PASSWORD_SESSION,
+                Persistent::OWNER_HIERARCHY,
+                &unsafe { std::mem::zeroed() },
+                public,
+                None,
+            )
+            .unwrap()
     }
 
     fn test_config(tcti: &str) -> Config {
