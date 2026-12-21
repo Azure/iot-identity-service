@@ -7,11 +7,47 @@ import tempfile
 import tomllib
 import unittest
 
+import yaml
+
 
 REPO = Path(__file__).resolve().parents[2]
 
 
 class CargoConfigTests(unittest.TestCase):
+    def test_snap_tools_use_project_feed_and_locked_dependencies(self):
+        snap = yaml.safe_load((REPO / "snap/snapcraft.yaml").read_text())
+        part = snap["parts"]["rust-toolchain"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project with spaces"
+            config = project / ".cargo/config.toml"
+            config.parent.mkdir(parents=True)
+            shutil.copy(REPO / ".cargo/config.toml", config)
+            calls = root / "cargo-calls"
+            env = dict(os.environ, HOME=str(root / "home"), CRAFT_PROJECT_DIR=str(project),
+                       CARGO_CALLS=str(calls))
+            for entry in part["build-environment"]:
+                env.update({key: value for key, value in entry.items() if key != "PATH"})
+            result = subprocess.run(
+                ["bash", "-euc", 'curl() { :; }\n'
+                 'cargo() { printf "%s\\0" "$@" >> "$CARGO_CALLS"; '
+                 'printf "\\n" >> "$CARGO_CALLS"; }\n' + part["override-build"]],
+                cwd=root, env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            tools = {}
+            for call in calls.read_text().splitlines():
+                args = call.rstrip("\0").split("\0")
+                self.assertIn("--config", args)
+                index = args.index("--config")
+                self.assertEqual(Path(args[index + 1]), config)
+                args = args[:index] + args[index + 2:]
+                tools[args[1]] = args
+            self.assertEqual(tools, {
+                "bindgen-cli": ["install", "bindgen-cli", "--version", "=0.72.1", "--locked"],
+                "cbindgen": ["install", "cbindgen", "--version", "=0.29.2", "--locked"],
+            })
+
     def run_installer(self, os_name, arch, relative=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

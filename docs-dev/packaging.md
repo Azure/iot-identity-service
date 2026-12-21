@@ -24,6 +24,11 @@ configuration; the resulting source archives retain their offline vendor setup.
 The tool source workspaces can require additional feed packages beyond those
 needed for `cargo install --locked` of their published CLI packages.
 
+The Snap Rust-toolchain part also installs its pinned bindgen/cbindgen tools using
+the project's Cargo configuration and locked dependencies. Configuring APT mirrors
+for Snap builds is separate: the managed LXD provider must receive its source
+configuration before bootstrap, not in a part lifecycle hook.
+
 ## Binaries and libraries
 
 ```
