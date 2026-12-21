@@ -19,6 +19,7 @@ jobs:
         - 'redhat/ubi9:latest'
         - 'ubuntu:22.04'
         - 'ubuntu:24.04'
+        - 'ubuntu:26.04'
         arch:
         - 'amd64'
         - 'arm32v7'
@@ -26,6 +27,8 @@ jobs:
         os:
         - ''
         exclude:
+        - container_os: 'ubuntu:26.04'
+          arch: 'arm32v7'
         # More investigation needed for RHEL 8 and 9. Excluding for now.
         - container_os: 'redhat/ubi8:latest'
           arch: 'arm32v7'
