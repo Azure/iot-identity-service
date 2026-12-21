@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -83,6 +84,52 @@ class CargoConfigTests(unittest.TestCase):
         for arch in ("amd64", "aarch64"):
             with self.subTest(arch=arch):
                 self.assertEqual(self.run_installer("azurelinux:3", arch), [])
+
+    def test_dist_vendors_from_project_config_and_preserves_offline_config(self):
+        recipe = (REPO / "Makefile").read_text().split(
+            "\t# `cargo vendor` for offline builds\n", 1
+        )[1].split("\n\t# Generate THIRD-PARTY-NOTICES", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project with spaces"
+            config = project / ".cargo/config.toml"
+            config.parent.mkdir(parents=True)
+            shutil.copy(REPO / ".cargo/config.toml", config)
+            staged = root / "staged"
+            staged.mkdir()
+            makefile = root / "Makefile"
+            makefile.write_text("dist:\n" + recipe.replace(
+                "/tmp/aziot-identity-service-$(PACKAGE_VERSION)", str(staged)
+            ))
+            cargo = root / "cargo.py"
+            cargo.write_text(
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "Path(os.environ['CARGO_CALLS']).write_text(json.dumps("
+                "{'args': sys.argv[1:], 'cwd': os.getcwd()}))\n"
+                "Path('vendor').mkdir()\n"
+            )
+            calls = root / "cargo-calls"
+            result = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(makefile), "dist",
+                 f"CARGO=python3 {cargo}"],
+                cwd=project, env=dict(os.environ, CARGO_CALLS=str(calls)),
+                text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            call = json.loads(calls.read_text())
+            self.assertEqual(Path(call["cwd"]), staged)
+            self.assertIn("--respect-source-config", call["args"])
+            self.assertIn("vendor", call["args"])
+            config_index = call["args"].index("--config")
+            self.assertEqual(Path(call["args"][config_index + 1]), config)
+            self.assertEqual(tomllib.loads((staged / ".cargo/config.toml").read_text()), {
+                "source": {
+                    "crates-io": {"replace-with": "vendored-sources"},
+                    "vendored-sources": {"directory": "vendor"},
+                },
+            })
+            self.assertEqual(config.read_text(), (REPO / ".cargo/config.toml").read_text())
 
 
 if __name__ == "__main__":

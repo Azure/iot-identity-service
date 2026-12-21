@@ -306,7 +306,7 @@ dist:
 	find /tmp/aziot-identity-service-$(PACKAGE_VERSION) -name .git -exec $(RM) -r {} +
 
 	# `cargo vendor` for offline builds
-	cd /tmp/aziot-identity-service-$(PACKAGE_VERSION) && $(CARGO) vendor
+	cd /tmp/aziot-identity-service-$(PACKAGE_VERSION) && $(CARGO) vendor --respect-source-config --config "$(CURDIR)/.cargo/config.toml"
 	mkdir -p /tmp/aziot-identity-service-$(PACKAGE_VERSION)/.cargo
 	printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "vendor"\n' >/tmp/aziot-identity-service-$(PACKAGE_VERSION)/.cargo/config.toml
 
