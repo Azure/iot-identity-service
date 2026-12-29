@@ -15,6 +15,7 @@ jobs:
       matrix:
         container_os:
         - 'debian:12-slim'
+        - 'debian:13-slim'
         - 'redhat/ubi8:latest'
         - 'redhat/ubi9:latest'
         - 'ubuntu:22.04'
@@ -27,6 +28,8 @@ jobs:
         os:
         - ''
         exclude:
+        - container_os: 'debian:13-slim'
+          arch: 'arm32v7'
         - container_os: 'ubuntu:26.04'
           arch: 'arm32v7'
         # More investigation needed for RHEL 8 and 9. Excluding for now.

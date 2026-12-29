@@ -12,7 +12,7 @@ fi
 
 if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
     case "$OS:$ARCH" in
-        'debian:12:amd64'|'ubuntu:22.04:amd64'|'ubuntu:24.04:amd64'|'ubuntu:26.04:amd64')
+        'debian:12:amd64'|'debian:13:amd64'|'ubuntu:22.04:amd64'|'ubuntu:24.04:amd64'|'ubuntu:26.04:amd64')
             clang_lib=libclang1
             if [ "$OS" = 'ubuntu:26.04' ]; then
                 clang_lib=libclang-dev
@@ -43,7 +43,7 @@ if [ -z "${DISABLE_FOR_CODEQL:-}" ]; then
                 llvm-dev pkg-config:armhf
             ;;
 
-        'debian:12:aarch64')
+        'debian:12:aarch64'|'debian:13:aarch64')
             export DEBIAN_FRONTEND=noninteractive
             export TZ=UTC
 
