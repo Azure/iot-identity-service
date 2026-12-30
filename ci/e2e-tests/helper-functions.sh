@@ -109,7 +109,6 @@ setupCustomAllocationPolicy() {
             --runtime dotnet-isolated \
             --runtime-version 10.0 \
             --functions-version 4 \
-            --app-settings FUNCTIONS_WORKER_RUNTIME=dotnet-isolated \
             --name "$dps_allocation_functionapp_name" \
             --disable-app-insights \
             --storage-account "$dps_allocation_storage_account" \
