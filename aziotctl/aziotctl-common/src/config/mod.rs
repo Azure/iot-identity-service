@@ -131,8 +131,10 @@ pub fn write_file(
         let staging = fcntl::openat(&parent, staging_name, OPEN_DIRECTORY, Mode::empty())
             .context("could not open staging directory")?;
         let stat = nix_stat::fstat(&staging).context("could not stat staging directory")?;
+        let public_permissions = Mode::S_IRWXG | Mode::S_IRWXO;
         anyhow::ensure!(
-            stat.st_uid == unistd::geteuid().as_raw() && stat.st_mode & 0o077 == 0,
+            stat.st_uid == unistd::geteuid().as_raw()
+                && !Mode::from_bits_truncate(stat.st_mode).intersects(public_permissions),
             "staging directory must be private and owned by the caller"
         );
 
