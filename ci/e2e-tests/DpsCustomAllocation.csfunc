@@ -31,7 +31,8 @@ namespace DpsCustomAllocationFunctionProj
             log.LogInformation("C# HTTP trigger function processed a request.");
 
             string requestBody = await new StreamReader(req.Body).ReadToEndAsync();
-            using JsonDocument data = JsonDocument.Parse(requestBody);
+            using JsonDocument data = JsonDocument.Parse(
+                string.IsNullOrWhiteSpace(requestBody) ? "null" : requestBody);
 
             log.LogInformation("Request.Body:...");
             log.LogInformation("{RequestBody}", requestBody);
