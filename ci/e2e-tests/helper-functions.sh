@@ -148,7 +148,10 @@ installTestTools() {
     local os="${distributor_id,,}"
     case "$os" in
         debian|ubuntu)
-            # these next commands assume that packages.microsoft.com has already been added to the apt sources list
+            # Azure Functions Core Tools requires packages.microsoft.com to be configured.
+            if [ "$os" = ubuntu ] && [ "$(lsb_release -rs)" = 22.04 ]; then
+                sudo add-apt-repository -y --no-update ppa:dotnet/backports
+            fi
             set +e
             for retry in {0..3}; do
                 if [ "$retry" != "0" ]; then
