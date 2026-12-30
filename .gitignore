@@ -2,6 +2,7 @@
 /packages
 /target
 .vscode
+__pycache__/
 
 /parts
 /stage
