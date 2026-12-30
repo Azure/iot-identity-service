@@ -85,8 +85,11 @@ fn open_directory(path: &Path, create_for: Option<&User>) -> anyhow::Result<Owne
                 .with_context(|| format!("could not stat {}", path.display()))?;
             let readable_bits = 0o5;
             if !has_readable_bits(&stat, user, readable_bits) {
-                nix_stat::fchmod(&ancestor, Mode::from_bits_truncate(stat.st_mode | readable_bits))
-                    .with_context(|| format!("could not set permissions on {}", path.display()))?;
+                nix_stat::fchmod(
+                    &ancestor,
+                    Mode::from_bits_truncate(stat.st_mode | readable_bits),
+                )
+                .with_context(|| format!("could not set permissions on {}", path.display()))?;
             }
         }
     }
@@ -161,7 +164,8 @@ pub fn write_file(
             Ok(())
         })();
         if result.is_err()
-            && let Err(err) = unistd::unlinkat(&staging, temp_name, unistd::UnlinkatFlags::NoRemoveDir)
+            && let Err(err) =
+                unistd::unlinkat(&staging, temp_name, unistd::UnlinkatFlags::NoRemoveDir)
         {
             log::warn!("could not remove temporary file for {path_displayable}: {err}");
         }
