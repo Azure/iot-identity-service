@@ -83,7 +83,7 @@ setupCustomAllocationPolicy() {
         echo 'Creating an Azure Function for use as a DPS custom allocation policy...' >&2
         
         # Initialize function app project and function
-        func init DpsCustomAllocationFunctionProj --dotnet
+        func init DpsCustomAllocationFunctionProj --worker-runtime dotnet-isolated --target-framework net10.0
         pushd DpsCustomAllocationFunctionProj
         func new --name "$dps_allocation_function_name" --template "HTTP trigger" --authlevel "anonymous" --language C# --force
         
@@ -105,9 +105,9 @@ setupCustomAllocationPolicy() {
         # Create function app
         az functionapp create \
             --resource-group $AZURE_RESOURCE_GROUP_NAME \
-            --consumption-plan-location $AZURE_LOCATION \
-            --runtime dotnet \
-            --runtime-version 6 \
+            --flexconsumption-location "$AZURE_LOCATION" \
+            --runtime dotnet-isolated \
+            --runtime-version 10.0 \
             --functions-version 4 \
             --name "$dps_allocation_functionapp_name" \
             --disable-app-insights \
@@ -148,7 +148,10 @@ installTestTools() {
     local os="${distributor_id,,}"
     case "$os" in
         debian|ubuntu)
-            # these next commands assume that packages.microsoft.com has already been added to the apt sources list
+            # Azure Functions Core Tools requires packages.microsoft.com to be configured.
+            if [ "$os" = ubuntu ] && [ "$(lsb_release -rs)" = 22.04 ]; then
+                sudo add-apt-repository -y --no-update ppa:dotnet/backports
+            fi
             set +e
             for retry in {0..3}; do
                 if [ "$retry" != "0" ]; then
@@ -160,7 +163,7 @@ installTestTools() {
                 fi
             done
             set -e
-            sudo apt-get install -y dotnet6 apt-transport-https azure-functions-core-tools
+            sudo apt-get install -y dotnet-sdk-10.0 apt-transport-https azure-functions-core-tools
             ;;
         *)
             echo "Install of test tools unsupported on OS: $os" >&2
