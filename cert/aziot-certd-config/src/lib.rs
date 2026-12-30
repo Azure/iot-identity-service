@@ -54,6 +54,10 @@ pub struct Config {
 /// Configuration of how new certificates should be issued.
 #[derive(Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CertIssuance {
+    /// Exact certificate IDs permitted to request CA extensions using configured local issuance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ca_cert_ids: Vec<String>,
+
     /// Configuration of parameters for issuing certs via EST.
     pub est: Option<Est>,
 
@@ -402,6 +406,7 @@ homedir_path = "/var/lib/aziot/certd"
 max_requests = 50
 
 [cert_issuance]
+ca_cert_ids = ["custom-ca"]
 device-ca = { method = "est", common_name = "custom-name" }
 module-id = { method = "self_signed", expiry_days = 90, common_name = "custom-name"}
 module-server = { method = "local_ca" }
@@ -496,6 +501,7 @@ certs = ["test"]
                     }),
 
                     local_ca: None,
+                    ca_cert_ids: vec!["custom-ca".to_owned()],
 
                     certs: [
                         (
@@ -681,6 +687,7 @@ aziot_certd = "unix:///run/aziot/certd.sock"
                 }),
 
                 local_ca: None,
+                ca_cert_ids: Vec::new(),
 
                 certs: [
                     (
