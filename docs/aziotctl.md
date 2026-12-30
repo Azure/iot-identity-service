@@ -15,6 +15,8 @@ sudo aziotctl config apply
 
 By default, this command expects the super-config to be at `/etc/aziot/config.toml`. To use a different path, specify the `-c / --config` parameter.
 
+The command atomically replaces each generated configuration file and any generated device key. Their output directories must not contain symbolic links in the directory path.
+
 
 ## Stop all services
 
