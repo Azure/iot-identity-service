@@ -2,13 +2,14 @@
 
 use std::collections::BTreeSet;
 
+use foreign_types_shared::ForeignTypeRef as _;
 use openssl::nid::Nid;
 use openssl::stack::Stack;
 use openssl::x509::{X509Extension, X509ReqRef};
 
 use aziot_certd_config::{CertIssuance, CertIssuanceMethod};
 
-use crate::Error;
+use crate::{Error, InternalError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Profile {
@@ -41,9 +42,18 @@ pub(super) fn extensions(
     req: &X509ReqRef,
     profile: Profile,
 ) -> Result<Stack<X509Extension>, Error> {
-    let extensions = req
-        .extensions()
-        .map_err(|_| Error::invalid_parameter("csr", "could not decode requested extensions"))?;
+    let extensions = match req.extensions() {
+        Ok(extensions) => extensions,
+        // Older OpenSSL versions return NULL when the CSR has no extension request.
+        Err(_) if !has_extension_request(req) => Stack::new()
+            .map_err(|err| Error::Internal(InternalError::CreateCert(Box::new(err))))?,
+        Err(_) => {
+            return Err(Error::invalid_parameter(
+                "csr",
+                "could not decode requested extensions",
+            ));
+        }
+    };
     let mut seen = BTreeSet::new();
 
     for ext in &extensions {
@@ -89,6 +99,12 @@ pub(super) fn extensions(
     }
 
     Ok(extensions)
+}
+
+fn has_extension_request(req: &X509ReqRef) -> bool {
+    [openssl_sys::NID_ext_req, openssl_sys::NID_ms_ext_req]
+        .into_iter()
+        .any(|nid| unsafe { openssl_sys::X509_REQ_get_attr_by_NID(req.as_ptr(), nid, -1) >= 0 })
 }
 
 fn tls_extended_key_usage(value: &[u8]) -> bool {
