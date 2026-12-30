@@ -134,6 +134,87 @@ class AptMirrorTests(unittest.TestCase):
                     self.assertIn("must be an HTTP or HTTPS repository URI", result.stderr)
                     self.assertFalse(log.exists())
 
+    def test_https_mirrors_require_a_ca_bundle_before_sources_are_changed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apt = root / "apt"
+            apt.mkdir()
+            sources = apt / "sources.list"
+            original = "deb http://deb.debian.org/debian bookworm main\n"
+            sources.write_text(original)
+            bundle = root / "ca-certificates.crt"
+            helper = root / "configure-apt-mirrors.sh"
+            helper.write_text((CI / helper.name).read_text().replace(
+                "/etc/ssl/certs/ca-certificates.crt", str(bundle)
+            ))
+            env = {key: value for key, value in os.environ.items() if key not in MIRRORS}
+            for name in MIRRORS:
+                for content in (None, "", "not a PEM certificate\n",
+                                "-----BEGIN CERTIFICATE-----\nfixture\n"):
+                    with self.subTest(mirror=name, bundle=content):
+                        if bundle.exists():
+                            bundle.unlink()
+                        if content is not None:
+                            bundle.write_text(content)
+                        result = subprocess.run(
+                            ["sh", str(helper), str(apt)],
+                            env=dict(env, **{name: "https://mirror.example/repository"}),
+                            text=True, capture_output=True,
+                        )
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(name + " uses HTTPS", result.stderr)
+                        self.assertIn("before APT bootstrap", result.stderr)
+                        self.assertEqual(sources.read_text(), original)
+
+    def test_https_mirror_accepts_a_provisioned_pem_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apt = root / "apt"
+            apt.mkdir()
+            sources = apt / "sources.list"
+            sources.write_text("deb http://deb.debian.org/debian bookworm main\n")
+            bundle = root / "ca-certificates.crt"
+            # The preflight checks PEM presence; APT validates certificate contents and trust.
+            bundle.write_text("-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n")
+            helper = root / "configure-apt-mirrors.sh"
+            helper.write_text((CI / helper.name).read_text().replace(
+                "/etc/ssl/certs/ca-certificates.crt", str(bundle)
+            ))
+            env = {key: value for key, value in os.environ.items() if key not in MIRRORS}
+            result = subprocess.run(
+                ["sh", str(helper), str(apt)],
+                env=dict(env, DEBIAN_ARCHIVE_URI="https://mirror.example/debian"),
+                text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("https://mirror.example/debian/", sources.read_text())
+
+    def test_http_and_unset_mirrors_do_not_require_a_ca_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apt = root / "apt"
+            apt.mkdir()
+            sources = apt / "sources.list"
+            original = "deb http://deb.debian.org/debian bookworm main\n"
+            helper = root / "configure-apt-mirrors.sh"
+            helper.write_text((CI / helper.name).read_text().replace(
+                "/etc/ssl/certs/ca-certificates.crt", str(root / "absent-ca-bundle")
+            ))
+            env = {key: value for key, value in os.environ.items() if key not in MIRRORS}
+            for overrides, expected in (
+                ({}, original),
+                ({"DEBIAN_ARCHIVE_URI": "http://mirror.example/debian"},
+                 "deb http://mirror.example/debian/ bookworm main\n"),
+            ):
+                with self.subTest(overrides=overrides):
+                    sources.write_text(original)
+                    result = subprocess.run(
+                        ["sh", str(helper), str(apt)], env=dict(env, **overrides),
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(sources.read_text(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

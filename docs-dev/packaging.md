@@ -7,6 +7,21 @@ The build containers accept optional `UBUNTU_ARCHIVE_URI`, `UBUNTU_PORTS_URI`,
 variables preserve the public package sources. Each override is a complete HTTP
 or HTTPS repository URI, including its repository path.
 
+HTTPS overrides require a trusted PEM CA bundle at
+`/etc/ssl/certs/ca-certificates.crt` inside the build container **before the first
+APT update**. Provision it in the build image or mount a caller-provided bundle
+at that path. Include the mirror's issuing CA and any required TLS-inspection
+proxy CA, while retaining the other trusted roots. Installing `ca-certificates`
+as part of build dependencies is too late to bootstrap an HTTPS-only mirror;
+stock Debian slim images do not include that package.
+
+The mirror helper checks that the bundle is a readable, nonempty file containing
+PEM certificate delimiters before rewriting sources. This is a bootstrap
+preflight, not a certificate parser or a test of trust in the mirror: APT still
+validates certificate contents, issuer trust, and hostnames. The helper does not
+download certificates, disable TLS verification, or fall back to public sources.
+HTTP overrides and unset overrides do not require this preflight.
+
 `ci/install-build-deps.sh` applies the overrides after creating architecture-specific
 sources and before APT runs. `UBUNTU_ARCHIVE_URI` replaces both Ubuntu archive and
 security sources; ARM target libraries use `UBUNTU_PORTS_URI`. Source suites,
