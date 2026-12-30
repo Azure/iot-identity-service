@@ -1,5 +1,6 @@
 // Copyright (c) Microsoft. All rights reserved.
 
+mod csr;
 mod error;
 mod est;
 mod http;
@@ -18,8 +19,8 @@ use async_trait::async_trait;
 use openssl::asn1::Asn1Time;
 use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, PKeyRef, Private, Public};
-use openssl::stack::Stack;
-use openssl::x509::{X509, X509Name, X509NameRef, X509Req, X509ReqRef, extension};
+use openssl::stack::{Stack, StackRef};
+use openssl::x509::{X509, X509Extension, X509Name, X509NameRef, X509Req, X509ReqRef, extension};
 use openssl2::FunctionalEngine;
 use tokio::sync::Mutex;
 
@@ -146,6 +147,10 @@ impl Api {
             ));
         }
 
+        let extensions = csr::profile(&this.cert_issuance, &id, issuer.is_some())
+            .map(|profile| csr::extensions(&req, profile))
+            .transpose()?;
+
         let issuer = issuer
             .map(|(id, handle)| -> Result<_, Error> {
                 let pem = get_cert_inner(&this.homedir_path, &this.preloaded_certs, &id)
@@ -169,6 +174,7 @@ impl Api {
             &id,
             (&req, &pubkey),
             issuer.as_ref().map(|(x509, pk)| (&**x509, &**pk)),
+            extensions.as_deref(),
         )
         .await
         .map_err(|err| Error::Internal(InternalError::CreateCert(err)))?;
@@ -329,6 +335,7 @@ async fn create_cert_inner<'a>(
     id: &'a str,
     (req, pubkey): (&'a X509ReqRef, &'a PKeyRef<Public>),
     issuer: Option<(&'a [X509], &'a CStr)>,
+    extensions: Option<&'a StackRef<X509Extension>>,
 ) -> Result<Vec<u8>, BoxedError> {
     let cert_options = api.cert_issuance.certs.get(id);
 
@@ -357,23 +364,9 @@ async fn create_cert_inner<'a>(
         builder.set_pubkey(pubkey)?;
         builder.set_not_before(&*Asn1Time::days_from_now(0)?)?;
 
-        let (mut has_skid, mut has_akid) = (false, false);
-
-        // x509_req.extensions() returns an Err variant if no extensions are
-        // present in the req. Ignore this Err and only copy extensions if
-        // provided in the req.
-        if let Ok(exts) = req.extensions() {
-            for ext in exts {
-                let (name, _) = openssl2::extension::parse(&ext);
-
-                if name == openssl::nid::Nid::SUBJECT_KEY_IDENTIFIER {
-                    has_skid = true;
-                } else if name == openssl::nid::Nid::AUTHORITY_KEY_IDENTIFIER {
-                    has_akid = true;
-                }
-
-                builder.append_extension(ext)?;
-            }
+        let extensions = extensions.ok_or("local issuance requires validated CSR extensions")?;
+        for ext in extensions {
+            builder.append_extension2(ext)?;
         }
 
         let (subject_name, expiry, issuer_ref) =
@@ -391,14 +384,12 @@ async fn create_cert_inner<'a>(
                 )
             });
 
-        if !has_skid {
-            let subj_key_id = openssl::x509::extension::SubjectKeyIdentifier::new();
-            let context = builder.x509v3_context(issuer_ref, None);
-            let subj_key_id = subj_key_id.build(&context)?;
-            builder.append_extension(subj_key_id)?;
-        }
+        let subj_key_id = extension::SubjectKeyIdentifier::new();
+        let context = builder.x509v3_context(issuer_ref, None);
+        let subj_key_id = subj_key_id.build(&context)?;
+        builder.append_extension(subj_key_id)?;
 
-        if issuer_ref.is_some() && !has_akid {
+        if issuer_ref.is_some() {
             let mut auth_key_id = openssl::x509::extension::AuthorityKeyIdentifier::new();
             auth_key_id.keyid(true);
 
@@ -431,7 +422,14 @@ async fn create_cert_inner<'a>(
             CertIssuanceMethod::SelfSigned => {
                 let pk = api.key_client.load_key_pair(id).await?;
 
-                create_cert_inner(api, id, (req, pubkey), Some((&[], &CString::new(pk.0)?))).await
+                create_cert_inner(
+                    api,
+                    id,
+                    (req, pubkey),
+                    Some((&[], &CString::new(pk.0)?)),
+                    extensions,
+                )
+                .await
             }
             CertIssuanceMethod::LocalCa => {
                 let CertificateWithPrivateKey { cert, pk } = api.cert_issuance.local_ca.as_ref()
@@ -447,8 +445,14 @@ async fn create_cert_inner<'a>(
 
                 let pk = api.key_client.load_key_pair(pk).await?;
 
-                create_cert_inner(api, id, (req, pubkey), Some((&stack, &CString::new(pk.0)?)))
-                    .await
+                create_cert_inner(
+                    api,
+                    id,
+                    (req, pubkey),
+                    Some((&stack, &CString::new(pk.0)?)),
+                    extensions,
+                )
+                .await
             }
             CertIssuanceMethod::Est { url, auth } => {
                 let (auth, url) = get_est_opts(id, api, Some((url.as_ref(), auth.as_ref())))?;

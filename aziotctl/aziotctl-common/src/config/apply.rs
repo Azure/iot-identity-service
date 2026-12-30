@@ -521,6 +521,7 @@ pub fn run(
             cert_issuance: aziot_certd_config::CertIssuance {
                 est,
                 local_ca,
+                ca_cert_ids: Vec::new(),
                 certs: cert_issuance_certs,
             },
 
