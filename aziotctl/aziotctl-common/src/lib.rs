@@ -74,11 +74,7 @@ pub fn hostname() -> anyhow::Result<String> {
 }
 
 pub fn check_length_for_local_issuer(hostname: &str) -> bool {
-    if hostname.is_empty() || hostname.len() > 64 {
-        return false;
-    }
-
-    true
+    !(hostname.is_empty() || hostname.len() > 64)
 }
 
 pub fn is_rfc_1035_valid(hostname: &str) -> bool {
@@ -111,17 +107,11 @@ pub fn is_rfc_1035_valid(hostname: &str) -> bool {
             .chars()
             .last()
             .expect("label has at least one character");
-        if !last_char.is_ascii_alphanumeric() {
-            return false;
-        }
 
-        true
+        last_char.is_ascii_alphanumeric()
     });
-    if !all_labels_valid {
-        return false;
-    }
 
-    true
+    all_labels_valid
 }
 
 fn program_name() -> String {

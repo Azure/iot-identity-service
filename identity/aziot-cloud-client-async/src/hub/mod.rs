@@ -164,7 +164,7 @@ impl Client {
     {
         let connector = crate::connector::from_auth(&self.device.credentials, self.proxy.clone())?;
 
-        let uri = format!("https://{}", &self.device.local_gateway_hostname);
+        let uri = format!("https://{}", self.device.local_gateway_hostname);
         let mut uri =
             url::Url::parse(&uri).map_err(|err| Error::new(ErrorKind::InvalidInput, err))?;
 
