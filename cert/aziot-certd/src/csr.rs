@@ -45,8 +45,9 @@ pub(super) fn extensions(
     let extensions = match req.extensions() {
         Ok(extensions) => extensions,
         // Older OpenSSL versions return NULL when the CSR has no extension request.
-        Err(_) if !has_extension_request(req) => Stack::new()
-            .map_err(|err| Error::Internal(InternalError::CreateCert(Box::new(err))))?,
+        Err(_) if !has_extension_request(req) => {
+            Stack::new().map_err(|err| Error::Internal(InternalError::CreateCert(Box::new(err))))?
+        }
         Err(_) => {
             return Err(Error::invalid_parameter(
                 "csr",
@@ -94,7 +95,10 @@ pub(super) fn extensions(
             ));
         }
         if !seen.insert(name.as_raw()) {
-            return Err(Error::invalid_parameter("csr", "duplicate requested extension"));
+            return Err(Error::invalid_parameter(
+                "csr",
+                "duplicate requested extension",
+            ));
         }
     }
 
