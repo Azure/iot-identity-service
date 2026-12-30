@@ -24,8 +24,8 @@ parts:
     override-build: |
       mkdir -p $HOME/.cargo/bin
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --no-modify-path --profile minimal -y
-      cargo install bindgen-cli --version "=$BINDGEN_VERSION"
-      cargo install cbindgen --version "=$CBINDGEN_VERSION"
+      cargo install --config "$CRAFT_PROJECT_DIR/.cargo/config.toml" bindgen-cli --version "=$BINDGEN_VERSION" --locked
+      cargo install --config "$CRAFT_PROJECT_DIR/.cargo/config.toml" cbindgen --version "=$CBINDGEN_VERSION" --locked
   iot-identity-services:
     build-environment:
       - PATH: "$PATH:$HOME/.cargo/bin"
