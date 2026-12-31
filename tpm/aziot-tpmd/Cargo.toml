@@ -10,6 +10,7 @@ async-trait = { workspace = true }
 http = { workspace = true }
 hyper = { workspace = true }
 log = { workspace = true }
+nix = { workspace = true, features = ["user"] }
 serde = { workspace = true }
 tokio = { workspace = true }
 

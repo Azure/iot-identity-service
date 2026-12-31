@@ -509,6 +509,7 @@ dependencies = [
  "http-common",
  "hyper",
  "log",
+ "nix",
  "serde",
  "tokio",
  "tss-minimal",
