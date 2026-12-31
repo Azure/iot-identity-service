@@ -17,3 +17,5 @@ If you are not a developer working on this repository, please go to user docs at
 - [TPM Service API docs](tpm-service.md)
 
 - [OpenSSL engine internals](openssl-engine-internals.md)
+
+- [Architecture decision records](adr/README.md)

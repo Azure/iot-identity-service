@@ -27,7 +27,11 @@ Required. See [API authentication](#api-authentication).
 }
 ```
 
-`issuer` is ignored (and thus need not be specified) if the CS is configured to issue the requested certificate via an external service using EST protocol.
+Omit `issuer` to use the issuance method configured for the certificate ID. For EST, the CSR is sent to the remote issuer, which applies its own extension policy.
+
+For local issuance, CS rejects unsupported or duplicate CSR extensions rather than silently issuing a certificate with different semantics. The leaf profile permits Subject Alternative Name, Basic Constraints with `CA:FALSE` and no path length, non-CA Key Usage, and Extended Key Usage limited to TLS client and server authentication. CS generates key identifiers itself.
+
+CA Basic Constraints and signing Key Usage are available only for certificates configured for local CA or self-signed issuance whose exact IDs are authorized for CA issuance. Requests with an explicit `issuer` always use the leaf profile.
 
 #### Response
 

@@ -37,6 +37,8 @@ certs = ["example"]
     - `common_name`: Common name for certificate. Optional; if not provided, CSR subject or a default provided by aziot-certd is used. Applies to all methods.
     - `expiry_days`: Number of days between certificate issuance and expiry. Applies to `self_signed` and `local_ca` methods only.
 
+    `ca_cert_ids` is an optional list of exact certificate IDs allowed to request CA extensions when using their configured `self_signed` or `local_ca` issuance method. It does not grant permission to write those IDs or allow CA extensions when the caller supplies an issuer. Keep write access to these IDs restricted to the CA's managing service. For compatibility, configured local issuance of `aziot-edged-ca` and `aziot-edged-ca-temp` can request CA extensions without this setting.
+
 - `[preloaded_certs]` - This section defines preloaded certs as a map of cert ID to URI. For example, if you have a device ID cert file that you want the service to make available to the other components, you would register that file in this section.
 
     Only `file://` URIs are supported at this time. Files must be in PEM format and can contain one or more certificates.
@@ -66,6 +68,7 @@ Fill out the configuration depending on what workflow you want to test:
 
         ```toml
         [cert_issuance]
+        ca_cert_ids = ["device-ca", "workload-ca"]
         device-ca = { method = "self_signed" }
         workload-ca = { method = "local_ca" }
 
@@ -90,6 +93,7 @@ Fill out the configuration depending on what workflow you want to test:
 
         ```toml
         [cert_issuance]
+        ca_cert_ids = ["workload-ca"]
         workload-ca = { method = "local_ca" }
 
         [cert_issuance.local_ca]
@@ -116,8 +120,9 @@ Fill out the configuration depending on what workflow you want to test:
 
         ```toml
         [cert_issuance]
+        ca_cert_ids = ["workload-ca"]
         device-ca = { method = "est" }
-        workload-ca = "local_ca"
+        workload-ca = { method = "local_ca" }
 
         [cert_issuance.local_ca]
         cert = "device-ca"
@@ -146,6 +151,7 @@ Fill out the configuration depending on what workflow you want to test:
 
         ```toml
         [cert_issuance]
+        ca_cert_ids = ["workload-ca"]
         device-ca = { method = "est", common_name = "custom-name-1" }
         workload-ca = { method = "local_ca", expiry_days = 90, common_name = "custom-name-2" }
         ```
